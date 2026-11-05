@@ -11,6 +11,7 @@ function jsonResponse(data, status = 200) {
     headers: {
       ...CORS_HEADERS,
       "Content-Type": "application/json; charset=utf-8",
+      "X-Content-Type-Options": "nosniff",
       "Cache-Control": status === 200 ? "public, max-age=3600" : "no-store"
     }
   });
@@ -27,17 +28,6 @@ function dlsiteProductSites(workno) {
   return workno.startsWith("BJ")
     ? ["girls", "comic", "books", "maniax"]
     : ["maniax"];
-}
-
-function hasProductData(text) {
-  try {
-    const data = JSON.parse(text);
-    return Array.isArray(data)
-      ? data.length > 0
-      : Boolean(data && typeof data === "object" && Object.keys(data).length);
-  } catch (error) {
-    return false;
-  }
 }
 
 export default {
@@ -86,11 +76,16 @@ export default {
           }
         });
         if (!upstream.ok) {
-          lastStatus = upstream.status;
+          lastStatus = upstream.status >= 400 && upstream.status <= 599 ? upstream.status : 502;
           continue;
         }
         const text = await upstream.text();
-        if (!useDlwatcher && !useTranslatable && !hasProductData(text)) {
+        const data = JSON.parse(text);
+        if (!data || typeof data !== "object") {
+          lastStatus = 502;
+          continue;
+        }
+        if (!useDlwatcher && !useTranslatable && !Object.keys(data).length) {
           lastStatus = 404;
           continue;
         }
@@ -98,7 +93,8 @@ export default {
           status: 200,
           headers: {
             ...CORS_HEADERS,
-            "Content-Type": upstream.headers.get("Content-Type") || "application/json; charset=utf-8",
+            "Content-Type": "application/json; charset=utf-8",
+            "X-Content-Type-Options": "nosniff",
             "Cache-Control": "public, max-age=3600"
           }
         });
