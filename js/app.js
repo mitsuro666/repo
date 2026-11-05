@@ -8543,21 +8543,27 @@
       return output;
     }
 
-    async function migrateGrid9CoversToCompact() {
-      const tasks = [];
-      grid9CellEditors.forEach((cell, index) => {
-        const img = cell.querySelector(".grid9-cover-image");
-        const src = img.getAttribute("src");
-        if (src && !src.startsWith("data:image/jpeg")) {
-          tasks.push(grid9CoverStorageDataUrl(src).then((compact) => {
-            if (compact && compact !== src) img.setAttribute("src", compact);
-          }).catch(() => {}));
+    async function migrateGridCoversToCompact() {
+      const images = [
+        ...grid9CellEditors.map((cell) => cell.querySelector(".grid9-cover-image")),
+        ...quickCellEditors.map((cell) => cell.querySelector(".quick-cover img")),
+        ...trioCellEditors.map((cell) => cell.querySelector(".trio-cover img"))
+      ];
+      const originals = images.map((image) => ({ image, source: image.getAttribute("src") }));
+      let changed = false;
+      for (const { image, source } of originals) {
+        if (!source || source.startsWith("data:image/jpeg") || image.getAttribute("src") !== source) continue;
+        try {
+          const compact = await grid9CoverStorageDataUrl(source);
+          if (compact && compact !== source && image.getAttribute("src") === source) {
+            image.setAttribute("src", compact);
+            changed = true;
+          }
+        } catch (error) {
+          console.warn("Legacy grid cover compression failed", error);
         }
-      });
-      if (tasks.length) {
-        await Promise.all(tasks);
-        saveState();
       }
+      if (changed) await saveState();
     }
 
     async function fetchImageAsPngDataUrl(url) {
@@ -9885,23 +9891,6 @@
       await Promise.all(pending);
     }
 
-    async function migrateQuickCoversToCompact() {
-      const tasks = [];
-      quickCellEditors.forEach((cell) => {
-        const img = cell.querySelector(".quick-cover img");
-        const src = img.getAttribute("src");
-        if (src && !src.startsWith("data:image/jpeg")) {
-          tasks.push(grid9CoverStorageDataUrl(src).then((compact) => {
-            if (compact && compact !== src) img.setAttribute("src", compact);
-          }).catch(() => {}));
-        }
-      });
-      if (tasks.length) {
-        await Promise.all(tasks);
-        saveState();
-      }
-    }
-
     async function importAllQuickCovers() {
       const importOptions = await requestTemplateImportOptions("quick");
       if (!importOptions) return;
@@ -10591,23 +10580,6 @@
         }
       });
       await Promise.all(pending);
-    }
-
-    async function migrateTrioCoversToCompact() {
-      const tasks = [];
-      trioCellEditors.forEach((cell) => {
-        const img = cell.querySelector(".trio-cover img");
-        const src = img.getAttribute("src");
-        if (src && !src.startsWith("data:image/jpeg")) {
-          tasks.push(grid9CoverStorageDataUrl(src).then((compact) => {
-            if (compact && compact !== src) img.setAttribute("src", compact);
-          }).catch(() => {}));
-        }
-      });
-      if (tasks.length) {
-        await Promise.all(tasks);
-        saveState();
-      }
     }
 
     async function importAllTrioCells() {
@@ -11865,9 +11837,7 @@
       updateReviewCharacterCounts();
       if (stateRestoreComplete) {
         void requestPersistentStorage();
-        void migrateGrid9CoversToCompact();
-        void migrateQuickCoversToCompact();
-        void migrateTrioCoversToCompact();
+        void migrateGridCoversToCompact();
       }
       restoreMainPage();
       fitStage();

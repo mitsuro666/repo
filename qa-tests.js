@@ -218,6 +218,18 @@ const imageCleanup = loadFunctions([
   });
 `);
 
+const coverMigration = loadFunctions(["migrateGridCoversToCompact"], `
+  const cell = index => ({ querySelector:() => ({
+    getAttribute:() => globalThis.__qaCovers[index],
+    setAttribute:(_, value) => { globalThis.__qaCovers[index] = value; }
+  }) });
+  const grid9CellEditors = [cell(0)];
+  const quickCellEditors = [cell(1)];
+  const trioCellEditors = [cell(2)];
+  const grid9CoverStorageDataUrl = src => globalThis.__qaCompactCover(src);
+  const saveState = async () => { globalThis.__qaCoverSaves += 1; };
+`);
+
 (async () => {
   const mapped = await images.mapStateImageValues({
     cover:"data:image/png;base64,AA", nested:["text", "idb-image-v1:one"]
@@ -246,6 +258,25 @@ const imageCleanup = loadFunctions([
   assert.strictEqual(await imageCleanup.clearRebuildableImageCache(pendingState), 1);
   assert.deepStrictEqual(globalThis.__qaImageDeletes, [["images", "idb-image-v1:orphan"]]);
   delete globalThis.__qaImageDeletes;
+  globalThis.__qaCovers = ["grid old", "quick old", "data:image/jpeg;original"];
+  globalThis.__qaCoverSaves = 0;
+  const compressed = [];
+  globalThis.__qaCompactCover = async src => {
+    compressed.push(src);
+    if (src === "grid old") globalThis.__qaCovers[0] = "user replacement";
+    return "data:image/jpeg;" + src;
+  };
+  await coverMigration.migrateGridCoversToCompact();
+  assert.deepStrictEqual(compressed, ["grid old", "quick old"]);
+  assert.deepStrictEqual(globalThis.__qaCovers, ["user replacement", "data:image/jpeg;quick old", "data:image/jpeg;original"]);
+  assert.strictEqual(globalThis.__qaCoverSaves, 1);
+  await coverMigration.migrateGridCoversToCompact();
+  assert.strictEqual(globalThis.__qaCoverSaves, 2);
+  await coverMigration.migrateGridCoversToCompact();
+  assert.strictEqual(globalThis.__qaCoverSaves, 2);
+  delete globalThis.__qaCovers;
+  delete globalThis.__qaCoverSaves;
+  delete globalThis.__qaCompactCover;
   console.log("[qa-tests] OK: all assertions passed");
 })().catch((error) => {
   console.error(error && error.stack || error);
