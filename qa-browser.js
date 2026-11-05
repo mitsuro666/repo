@@ -1,0 +1,176 @@
+// Run with Node 20: node --experimental-websocket qa-browser.js <Chrome executable>
+const assert = require("node:assert/strict");
+const { spawn } = require("node:child_process");
+const { once } = require("node:events");
+const fs = require("node:fs/promises");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const { setTimeout: delay } = require("node:timers/promises");
+
+const chromePath = process.argv[2];
+if (!chromePath || typeof WebSocket !== "function") throw new Error("Supply a Chrome executable and enable Node's WebSocket client");
+const mimeTypes = {
+  ".html":"text/html; charset=utf-8", ".css":"text/css", ".js":"text/javascript",
+  ".json":"application/json", ".png":"image/png", ".webp":"image/webp",
+  ".ttf":"font/ttf", ".woff2":"font/woff2"
+};
+
+async function until(read, description) {
+  const deadline = Date.now() + 10000;
+  do {
+    const value = await read();
+    if (value) return value;
+    await delay(30);
+  } while (Date.now() < deadline);
+  throw new Error("Timed out waiting for " + description);
+}
+
+async function run() {
+  const tempRoot = await fs.realpath(os.tmpdir());
+  const profile = await fs.mkdtemp(path.join(tempRoot, "otome-browser-qa-"));
+  const server = http.createServer(async (request, response) => {
+    try {
+      const pathname = decodeURIComponent(new URL(request.url, "http://localhost").pathname);
+      const file = path.resolve(__dirname, "." + (pathname === "/" ? "/index.html" : pathname));
+      const relative = path.relative(__dirname, file);
+      if (relative.startsWith("..") || path.isAbsolute(relative) || relative.startsWith(".")) {
+        response.writeHead(403).end();
+        return;
+      }
+      const body = await fs.readFile(file);
+      response.writeHead(200, { "Content-Type":mimeTypes[path.extname(file)] || "application/octet-stream" }).end(body);
+    } catch {
+      response.writeHead(404).end();
+    }
+  });
+  let browser;
+  let socket;
+  try {
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    browser = spawn(chromePath, [
+      "--headless=new", "--no-first-run", "--disable-background-networking", "--remote-debugging-port=0",
+      "--user-data-dir=" + profile, "about:blank"
+    ], { stdio:"ignore", windowsHide:true });
+    const port = await until(async () => {
+      if (browser.exitCode !== null) throw new Error("Chrome exited with status " + browser.exitCode);
+      return (await fs.readFile(path.join(profile, "DevToolsActivePort"), "utf8").catch(() => "")).split("\n")[0];
+    }, "Chrome DevTools port");
+    const tab = await until(async () => {
+      const targets = await (await fetch("http://127.0.0.1:" + port + "/json/list")).json();
+      return targets.find(target => target.type === "page" && target.url === "about:blank");
+    }, "Chrome test tab");
+    socket = new WebSocket(tab.webSocketDebuggerUrl);
+    await once(socket, "open");
+    let sequence = 0;
+    const pending = new Map();
+    const pageErrors = [];
+    socket.addEventListener("message", event => {
+      const message = JSON.parse(event.data);
+      if (message.method === "Runtime.exceptionThrown") pageErrors.push(message.params.exceptionDetails);
+      pending.get(message.id)?.(message);
+    });
+    async function send(method, params = {}) {
+      const id = ++sequence;
+      let timeout;
+      try {
+        const message = await new Promise((resolve, reject) => {
+          pending.set(id, resolve);
+          timeout = setTimeout(() => reject(new Error("DevTools timeout: " + method)), 12000);
+          socket.send(JSON.stringify({ id, method, params }));
+        });
+        if (message.error) throw new Error(message.error.message);
+        return message.result;
+      } finally {
+        clearTimeout(timeout);
+        pending.delete(id);
+      }
+    }
+    async function evaluate(expression) {
+      const { result, exceptionDetails } = await send("Runtime.evaluate", {
+        expression, awaitPromise:true, returnByValue:true
+      });
+      if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
+      return result.value;
+    }
+    await send("Runtime.enable");
+    await send("Emulation.setDeviceMetricsOverride", { width:390, height:844, deviceScaleFactor:2, mobile:true });
+    await send("Emulation.setTouchEmulationEnabled", { enabled:true });
+    const url = "http://127.0.0.1:" + server.address().port + "/";
+    const ready = () => until(() => evaluate('!!document.querySelector("#collectionGrid .collection-empty, #collectionGrid [data-id]")'), "app startup");
+    await send("Page.navigate", { url });
+    try {
+      await ready();
+      await until(() => evaluate('performance.getEntriesByType("resource").filter(entry => new URL(entry.name).pathname === "/version.json").length >= 2'), "draft restore");
+    } catch (error) {
+      const page = await evaluate("({ url:location.href, title:document.title, dialog:document.querySelector('#appDialogMessage')?.textContent, scripts:[...document.scripts].map(script => script.src).filter(Boolean) })");
+      throw new Error(error.message + " " + JSON.stringify({ page, pageErrors }));
+    }
+    await evaluate(`window.auditDb = async (name, store, mode, operation) => {
+      const db = await new Promise((resolve, reject) => {
+        const request = indexedDB.open(name);
+        request.onsuccess = () => resolve(request.result);
+        request.onerror = () => reject(request.error);
+      });
+      try {
+        return await new Promise((resolve, reject) => {
+          const tx = db.transaction(store, mode);
+          const request = operation(tx.objectStore(store));
+          tx.oncomplete = () => resolve(request.result);
+          tx.onabort = () => reject(tx.error);
+        });
+      } finally { db.close(); }
+    };`);
+    const draftTitle = () => evaluate(`auditDb("otome-record-card-state-v1", "state", "readonly", store => store.get("current")).then(record => record?.recordTitle)`);
+    await evaluate(`document.querySelector("#recordTitle").textContent = "draft baseline";
+      document.querySelector("#recordTitle").dispatchEvent(new Event("input", { bubbles:true }));`);
+    await until(async () => await draftTitle() === "draft baseline", "initial draft write");
+    await evaluate(`document.querySelector("#recordTitle").textContent = "last mobile edit";
+      document.querySelector("#recordTitle").dispatchEvent(new Event("input", { bubbles:true }));
+      Object.defineProperty(document, "visibilityState", { configurable:true, value:"hidden" });
+      document.dispatchEvent(new Event("visibilitychange"));`);
+    await until(async () => await draftTitle() === "last mobile edit", "hidden draft write");
+    await evaluate(`delete document.visibilityState;
+      auditDb("otome-record-card-collection", "works", "readwrite",
+        store => store.put({ id:"RJ10001", rj:"RJ10001", title:"Original record", tags:[] }));`);
+
+    const dbHelper = await evaluate("auditDb.toString()");
+    await send("Page.navigate", { url:url + "?audit=reload" });
+    await until(() => evaluate('!!document.querySelector(\'#collectionGrid [data-id="RJ10001"]\')'), "restored collection");
+    await until(() => evaluate('document.querySelector("#recordTitle")?.textContent === "last mobile edit"'), "restored draft");
+    await evaluate("window.auditDb = " + dbHelper);
+    await evaluate(`document.querySelector('[data-page="collection"]').click();
+      document.querySelector('#collectionGrid [data-id="RJ10001"]').click();
+      auditDb("otome-record-card-collection", "works", "readwrite",
+        store => store.add({ id:"RJ10002", rj:"RJ10002", title:"Concurrent record", tags:[] }));`);
+    const saveAs = id => evaluate(`document.querySelector("#collectionDetailRj").textContent = ${JSON.stringify(id)};
+      document.querySelector("#collectionDetailSaveButton").click();`);
+    const works = () => evaluate('auditDb("otome-record-card-collection", "works", "readonly", store => store.getAll())');
+    await saveAs("RJ10002");
+    await until(() => evaluate('!document.querySelector("#appDialogModal").hidden'), "duplicate-key error dialog");
+    assert.deepEqual((await works()).map(work => [work.id, work.title]), [
+      ["RJ10001", "Original record"], ["RJ10002", "Concurrent record"]
+    ]);
+    await evaluate('document.querySelector("#appDialogConfirmButton").click()');
+    await saveAs("RJ10003");
+    await until(async () => (await works()).some(work => work.id === "RJ10003"), "atomic collection rename");
+    assert.deepEqual((await works()).map(work => work.id), ["RJ10002", "RJ10003"]);
+    assert.deepEqual(pageErrors, []);
+    console.log("[qa-browser] OK: mobile viewport draft flush, reload and collection rename/rollback");
+  } finally {
+    socket?.close();
+    if (browser && browser.exitCode === null) {
+      const exited = once(browser, "exit");
+      browser.kill();
+      await exited;
+    }
+    server.close();
+    const resolvedProfile = await fs.realpath(profile);
+    assert.equal(path.dirname(resolvedProfile), tempRoot);
+    assert.ok(path.basename(resolvedProfile).startsWith("otome-browser-qa-"));
+    await fs.rm(resolvedProfile, { recursive:true, force:true, maxRetries:4, retryDelay:200 });
+  }
+}
+
+run().catch(error => { console.error(error); process.exitCode = 1; });

@@ -13611,8 +13611,7 @@
         const now = Date.now();
         const nextWork = { ...(work || { id:nextRj || "collection-" + now, addedAt:now, cover:"", originalPrice:"", price:"", currentDiscount:"", lowestPrice:"" }), id:nextRj || work?.id || "collection-" + now, rj:nextRj, title:detailText("collectionDetailTitle"), cn:detailText("collectionDetailCn"), cv:detailText("collectionDetailCv"), circle:detailText("collectionDetailCircle"), time:detailText("collectionDetailTime"), scenarioWriter:detailText("collectionDetailScenarioWriter"), illustrator:detailText("collectionDetailIllustrator"), purchaseDate:normalizeCardDateValue(detailText("collectionDetailPurchaseDate")), purchasePrice:optionalNumber(numericText("collectionDetailPurchasePrice")), listenedDate:normalizeCardDateValue(detailText("collectionDetailListenedDate")), listeningStatus:collectionDetailListeningStatusValue(), releaseDate:normalizeReleaseDateValue(detailText("collectionDetailReleaseDate")), originalPrice:optionalNumber(numericText("collectionDetailOriginalPrice")), price:optionalNumber(numericText("collectionDetailCurrentPrice")), currentDiscount:optionalNumber(numericText("collectionDetailCurrentDiscount")), lowestPrice:optionalNumber(numericText("collectionDetailLowestDiscount")), rating:optionalNumber(numericText("collectionDetailRating")), cvRating:optionalNumber(numericText("collectionDetailCvRating")), storyRating:optionalNumber(numericText("collectionDetailStoryRating")), seRating:optionalNumber(numericText("collectionDetailSeRating")), summary:detailText("collectionDetailSummary"), character:detailText("collectionDetailCharacter"), review:detailText("collectionDetailReview"), keywords:detailChipValues("collectionDetailKeywords").join(" / "), tags:detailChipValues("collectionDetailLibraryTags"), cover:collectionDetailArt.dataset.coverStoredSrc || "", coverFit:collectionDetailArt.dataset.coverFit || "contain", editedAt:now };
         try {
-          if (work && nextWork.id !== work.id) await deleteWork(work.id);
-          await putWorks([nextWork]);
+          await putWorks([nextWork], work && nextWork.id !== work.id ? work.id : null);
           records = records.filter(item => item !== work && item.id !== nextWork.id).concat(nextWork);
           activeCollectionRecordId = nextWork.id;
           render();
@@ -13621,7 +13620,8 @@
           return true;
         } catch (error) {
           console.error("Save collection detail failed", error);
-          showAppAlert("档案保存失败，请稍后重试。");
+          const detail = [error?.name, error?.message].filter(Boolean).join(": ");
+          showAppAlert(String.fromCharCode(0x6863, 0x6848, 0x4fdd, 0x5b58, 0x5931, 0x8d25, 0xff1a) + (detail || UI_AUTO_SAVE_UNAVAILABLE_REASON));
           return false;
         }
       }
@@ -13767,25 +13767,33 @@
         }
         return storedWorks;
       }
-      async function putWorks(works) {
+      async function putWorks(works, replacedId = null) {
         const storedWorks = [];
         for (const work of works) storedWorks.push(await serializeCollectionWorkImage(work));
         const database = await openWorksDatabase();
-        return new Promise((resolve, reject) => {
-          const transaction = database.transaction("works", "readwrite");
-          const store = transaction.objectStore("works");
-          storedWorks.forEach(work => store.put(work));
-          transaction.oncomplete = () => {
-            database.close();
-            storedWorks.forEach((storedWork, index) => {
-              if (works[index] && typeof works[index] === "object") works[index].cover = storedWork.cover;
-            });
-            scheduleStoredImageGarbageCollection();
-            resolve();
-          };
-          transaction.onerror = () => { database.close(); reject(transaction.error || new Error("Collection records write failed")); };
-          transaction.onabort = () => { database.close(); reject(transaction.error || new Error("Collection records write aborted")); };
-        });
+        try {
+          await new Promise((resolve, reject) => {
+            const transaction = database.transaction("works", "readwrite");
+            const store = transaction.objectStore("works");
+            transaction.oncomplete = () => resolve();
+            transaction.onabort = () => reject(transaction.error || new Error("Collection records write aborted"));
+            try {
+              if (replacedId !== null) {
+                storedWorks.forEach(work => store.add(work));
+                store.delete(replacedId);
+              } else {
+                storedWorks.forEach(work => store.put(work));
+              }
+            } catch (error) {
+              transaction.abort();
+              reject(error);
+            }
+          });
+        } finally {
+          database.close();
+        }
+        storedWorks.forEach((storedWork, index) => { works[index].cover = storedWork.cover; });
+        scheduleStoredImageGarbageCollection();
       }
       function deleteWork(id) {
         return new Promise((resolve, reject) => {
