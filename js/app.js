@@ -544,6 +544,9 @@
     let stateRestoreComplete = false;
     let stateUsesIndexedDb = localStorage.getItem(STATE_STORAGE_MODE_KEY) === STATE_STORAGE_MODE_INDEXED_DB;
     let stateSaveQueue = Promise.resolve(true);
+    let stateDraftRevision = null;
+    let stateDraftConflict = false;
+    let stateDraftSnapshot = null;
     let stateSaveDeferredUntilVisible = false;
     const storedImageReferenceByDataUrl = new Map();
     const storedImageDataUrlByReference = new Map();
@@ -4025,11 +4028,14 @@
       return new Blob([bytes], { type: mimeType });
     }
 
-    function nextStoredImageReference() {
-      const id = window.crypto?.randomUUID
+    function newStorageRecordId() {
+      return window.crypto?.randomUUID
         ? window.crypto.randomUUID()
         : Date.now().toString(36) + "-" + Math.random().toString(36).slice(2);
-      return STATE_IMAGE_REFERENCE_PREFIX + id;
+    }
+
+    function nextStoredImageReference() {
+      return STATE_IMAGE_REFERENCE_PREFIX + newStorageRecordId();
     }
 
     function openImageDatabase() {
@@ -6541,6 +6547,8 @@
       const db = await openStateDatabase();
       try {
         const { draft, settings, editorProject } = splitStoredState(state);
+        const expectedRevision = stateDraftRevision;
+        const revision = newStorageRecordId();
         await new Promise((resolve, reject) => {
           const transaction = db.transaction([STATE_DB_STORE, STATE_DB_SETTINGS_STORE, STATE_DB_EDITOR_STORE], "readwrite");
           let requestFailure = null;
@@ -6556,13 +6564,29 @@
               requestFailure.name = sourceError?.name || "Error";
             };
           };
-          putStatePart(STATE_DB_STORE, draft);
-          putStatePart(STATE_DB_SETTINGS_STORE, settings);
-          putStatePart(STATE_DB_EDITOR_STORE, editorProject);
+          // Compare and publish the revision under the same readwrite transaction.
+          const currentDraft = transaction.objectStore(STATE_DB_STORE).get(STATE_DB_KEY);
+          currentDraft.onsuccess = () => {
+            if ((currentDraft.result?.draftRevision ?? null) !== expectedRevision) {
+              requestFailure = new Error("Draft was changed in another tab");
+              requestFailure.name = "DraftConflictError";
+              transaction.abort();
+              return;
+            }
+            try {
+              putStatePart(STATE_DB_STORE, { ...draft, draftRevision: revision });
+              putStatePart(STATE_DB_SETTINGS_STORE, settings);
+              putStatePart(STATE_DB_EDITOR_STORE, editorProject);
+            } catch (error) {
+              requestFailure = error;
+              transaction.abort();
+            }
+          };
           transaction.oncomplete = () => resolve();
           transaction.onerror = () => reject(requestFailure || transaction.error || new Error("IndexedDB write failed"));
           transaction.onabort = () => reject(requestFailure || transaction.error || new Error("IndexedDB write aborted"));
         });
+        stateDraftRevision = revision;
       } finally {
         db.close();
       }
@@ -6613,6 +6637,7 @@
     }
 
     async function persistState(state) {
+      if (stateDraftConflict) return false;
       let storedState = null;
       try {
         const requiresMigrationVerification = !stateUsesIndexedDb || Boolean(localStorage.getItem(STORAGE_KEY));
@@ -6623,6 +6648,8 @@
               ...state,
               storageSchemaVersion: STORAGE_SCHEMA_VERSION
             });
+            const snapshot = JSON.stringify(storedState);
+            if (snapshot === stateDraftSnapshot) return true;
             const writeAndVerify = async () => {
               await writeStateToIndexedDb(storedState);
               if (requiresMigrationVerification) {
@@ -6641,6 +6668,7 @@
               if (clearedCacheCount) console.info("Cleared rebuildable image cache", clearedCacheCount);
               await writeAndVerify();
             }
+            stateDraftSnapshot = snapshot;
             break;
           } catch (writeError) {
             if (!isTransientStorageError(writeError)) throw writeError;
@@ -6665,6 +6693,11 @@
         scheduleStoredImageGarbageCollection();
         return true;
       } catch (error) {
+        if (error?.name === "DraftConflictError") {
+          stateDraftConflict = true;
+          if (stateRestoreComplete) showDraftConflict();
+          return false;
+        }
         if (isTransientStorageError(error) && document.visibilityState === "hidden") {
           stateSaveDeferredUntilVisible = true;
           return false;
@@ -6679,14 +6712,33 @@
     }
 
     function saveState() {
-      if (!stateRestoreComplete) return Promise.resolve(false);
+      if (!stateRestoreComplete || stateDraftConflict) return Promise.resolve(false);
       const state = collectState();
       stateSaveQueue = stateSaveQueue.catch(() => false).then(() => persistState(state));
       return stateSaveQueue;
     }
 
+    function showDraftConflict() {
+      const message = String.fromCharCode(0x53e6, 0x4e00, 0x6807, 0x7b7e, 0x9875, 0x5df2, 0x4fdd, 0x5b58, 0x65b0, 0x7248, 0x8349, 0x7a3f, 0x3002, 0x6b64, 0x9875, 0x7684, 0x4fee, 0x6539, 0x6682, 0x7559, 0x5728, 0x5f53, 0x524d, 0x9875, 0x9762, 0xff0c, 0x81ea, 0x52a8, 0x4fdd, 0x5b58, 0x5df2, 0x6682, 0x505c, 0x3002, 0x4f60, 0x53ef, 0x4ee5, 0x5bfc, 0x51fa, 0x6b64, 0x9875, 0x7684, 0x5907, 0x4efd, 0x3002, 0x91cd, 0x65b0, 0x8f7d, 0x5165, 0x4f1a, 0x820d, 0x5f03, 0x6b64, 0x9875, 0x672a, 0x4fdd, 0x5b58, 0x7684, 0x4fee, 0x6539, 0x3002);
+      void queueAppDialog(message, true, String.fromCharCode(0x8349, 0x7a3f, 0x4fdd, 0x5b58, 0x51b2, 0x7a81), {
+        confirmLabel: UI_EXPORT_BACKUP,
+        cancelLabel: UI_DEFER_ACTION,
+        linkLabel: String.fromCharCode(0x91cd, 0x65b0, 0x8f7d, 0x5165)
+      }).then((choice) => {
+        if (choice === true) {
+          commitCompactContinuationReviewText();
+          exportRecordData();
+        } else if (choice === "browser") {
+          window.location.reload();
+        }
+      }).catch((error) => {
+        const detail = error?.message || UI_AUTO_SAVE_UNAVAILABLE_REASON;
+        void showAppAlert(String.fromCharCode(0x5bfc, 0x51fa, 0x8349, 0x7a3f, 0x5907, 0x4efd, 0x5931, 0x8d25, 0xff1a) + detail);
+      });
+    }
+
     function checkForAppUpdate() {
-      if (appUpdateReloading || document.visibilityState === "hidden" || !stateRestoreComplete) return Promise.resolve(false);
+      if (appUpdateReloading || document.visibilityState === "hidden" || !stateRestoreComplete || stateDraftConflict) return Promise.resolve(false);
       if (appUpdateCheckPromise) return appUpdateCheckPromise;
       appUpdateCheckPromise = (async () => {
         const versionUrl = new URL(APP_VERSION_MANIFEST_URL, document.baseURI);
@@ -6699,10 +6751,10 @@
           : "";
         if (!nextVersion || nextVersion === APP_VERSION) return false;
         if (document.visibilityState === "hidden") return false;
-        cancelScheduledStateSave();
-        commitCompactContinuationReviewText();
-        const saved = saveState();
-        if (!await saved || document.visibilityState === "hidden" || stateSaveQueue !== saved || scheduleSave.timer != null) return false;
+        const changed = commitCompactContinuationReviewText();
+        const hasScheduledSave = cancelScheduledStateSave();
+        const saved = hasScheduledSave || changed ? saveState() : stateSaveQueue;
+        if (!await saved || stateDraftConflict || document.visibilityState === "hidden" || stateSaveQueue !== saved || scheduleSave.timer != null) return false;
         appUpdateReloading = true;
         const reloadUrl = new URL(window.location.href);
         reloadUrl.searchParams.set("app-version", nextVersion);
@@ -6815,9 +6867,12 @@
       let state;
       let indexedDbReadError;
       let loadedFromLegacyLocalStorage = false;
+      let restoredFromIndexedDb = false;
       try {
         state = await readStateFromIndexedDb();
-        if (isRecordObject(state)) stateUsesIndexedDb = true;
+        stateDraftRevision = state?.draftRevision ?? null;
+        restoredFromIndexedDb = isRecordObject(state);
+        if (restoredFromIndexedDb) stateUsesIndexedDb = true;
       } catch (error) {
         indexedDbReadError = error;
         console.warn("IndexedDB state restore failed", error);
@@ -6849,8 +6904,15 @@
       if (!applyState(state, false)) applyCardTheme(DEFAULT_THEME_ID, false);
       applyTemplateFont(currentTemplate());
       syncTemplateFontMenu();
+      const normalizedStateIsSaved = stateDraftSnapshot !== null || (!compactContinuationSnapshot && (!state || restoredFromIndexedDb));
+      if (!indexedDbReadError && normalizedStateIsSaved) {
+        const normalized = { ...collectState(), storageSchemaVersion: STORAGE_SCHEMA_VERSION };
+        const stored = await mapStateImageValues(normalized, (source) => storedImageReferenceByDataUrl.get(source) || source);
+        stateDraftSnapshot = JSON.stringify(stored);
+      }
       stateRestoreComplete = !indexedDbReadError;
       if (indexedDbReadError) showAutoSaveFailure(indexedDbReadError);
+      if (stateDraftConflict) showDraftConflict();
     }
 
     function scheduleSave() {
@@ -7804,7 +7866,7 @@
       const reader = new FileReader();
       reader.onload = async () => {
         try {
-          if (!stateRestoreComplete) throw new Error(UI_AUTO_SAVE_UNAVAILABLE_REASON);
+          if (!stateRestoreComplete || stateDraftConflict) throw new Error(UI_AUTO_SAVE_UNAVAILABLE_REASON);
           commitCompactContinuationReviewText();
           const previousState = collectState();
           const data = normalizeImportedData(JSON.parse(String(reader.result || "")), previousState);

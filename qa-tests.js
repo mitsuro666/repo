@@ -181,6 +181,10 @@ const statePersistence = loadFunctions([
   const STORAGE_SCHEMA_VERSION = 2;
   let stateUsesIndexedDb = true;
   let stateSaveDeferredUntilVisible = false;
+  let stateDraftConflict = false;
+  let stateDraftSnapshot = null;
+  const stateRestoreComplete = true;
+  const showDraftConflict = () => { globalThis.__qaDraftConflicts += 1; };
   const localStorage = { getItem:() => null, setItem() {}, removeItem() {} };
   const document = { visibilityState:"hidden" };
   const serializeStateImageReferences = async state => state;
@@ -263,8 +267,20 @@ const remoteRequests = loadFunctions(["fetchWithTimeout"], `
   globalThis.__qaWriteState = async state => { writes.push(state); };
   assert.strictEqual(await statePersistence.persistState({ recordTitle:"hidden draft" }), true);
   assert.deepStrictEqual(writes, [{ recordTitle:"hidden draft", storageSchemaVersion:2 }]);
+  globalThis.__qaWriteState = async () => { assert.fail("write for an unchanged draft"); };
+  assert.strictEqual(await statePersistence.persistState({ recordTitle:"hidden draft" }), true);
   globalThis.__qaWriteState = async () => { throw new DOMException("Suspended", "AbortError"); };
   assert.strictEqual(await statePersistence.persistState({ recordTitle:"unsaved draft" }), false);
+  globalThis.__qaDraftConflicts = 0;
+  globalThis.__qaWriteState = async () => {
+    throw Object.assign(new Error("Concurrent write"), { name:"DraftConflictError" });
+  };
+  assert.strictEqual(await statePersistence.persistState({ recordTitle:"conflicting draft" }), false);
+  assert.strictEqual(globalThis.__qaDraftConflicts, 1);
+  globalThis.__qaWriteState = async () => { assert.fail("write after draft conflict"); };
+  assert.strictEqual(await statePersistence.persistState({ recordTitle:"queued conflicting draft" }), false);
+  assert.strictEqual(globalThis.__qaDraftConflicts, 1);
+  delete globalThis.__qaDraftConflicts;
   delete globalThis.__qaWriteState;
   const pendingState = { cover:"idb-image-v1:pending" };
   globalThis.__qaImageDeletes = [];

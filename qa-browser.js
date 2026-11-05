@@ -71,14 +71,14 @@ async function run() {
       if (message.method === "Runtime.exceptionThrown") pageErrors.push(message.params.exceptionDetails);
       pending.get(message.id)?.(message);
     });
-    async function send(method, params = {}) {
+    async function send(method, params = {}, sessionId) {
       const id = ++sequence;
       let timeout;
       try {
         const message = await new Promise((resolve, reject) => {
           pending.set(id, resolve);
           timeout = setTimeout(() => reject(new Error("DevTools timeout: " + method)), 12000);
-          socket.send(JSON.stringify({ id, method, params }));
+          socket.send(JSON.stringify({ id, method, params, sessionId }));
         });
         if (message.error) throw new Error(message.error.message);
         return message.result;
@@ -87,10 +87,10 @@ async function run() {
         pending.delete(id);
       }
     }
-    async function evaluate(expression) {
+    async function evaluate(expression, sessionId) {
       const { result, exceptionDetails } = await send("Runtime.evaluate", {
         expression, awaitPromise:true, returnByValue:true
-      });
+      }, sessionId);
       if (exceptionDetails) throw new Error(exceptionDetails.exception?.description || exceptionDetails.text);
       return result.value;
     }
@@ -252,8 +252,61 @@ async function run() {
       document.querySelector("#recordTitle").dispatchEvent(new Event("input", { bubbles:true }));`);
     await delay(250);
     assert.equal(await draftTitle(), draftWithReferencePrefix);
+
+    const readyToEdit = 'performance.getEntriesByType("resource").filter(entry => new URL(entry.name).pathname === "/version.json").length >= 2';
+    await send("Page.navigate", { url:url + "?audit=tab-a" });
+    await until(() => evaluate('location.search === "?audit=tab-a" && ' + readyToEdit), "first editor tab");
+    await evaluate("window.auditDb = " + dbHelper);
+    const { targetId } = await send("Target.createTarget", { url:"about:blank" });
+    const { sessionId } = await send("Target.attachToTarget", { targetId, flatten:true });
+    await send("Page.enable", {}, sessionId);
+    await send("Runtime.enable", {}, sessionId);
+    const otherTabUrl = url + "?audit=tab-b";
+    await send("Page.navigate", { url:otherTabUrl }, sessionId);
+    await until(() => evaluate(readyToEdit, sessionId), "second editor tab");
+    const enterTitle = (title, targetSession) => evaluate(`
+      document.querySelector("#recordTitle").textContent = ${JSON.stringify(title)};
+      document.querySelector("#recordTitle").dispatchEvent(new Event("input", { bubbles:true }));
+    `, targetSession);
+    const titleInTab = targetSession => evaluate('document.querySelector("#recordTitle")?.textContent', targetSession);
+    const conflictOpen = 'document.querySelector("#appDialogModal")?.hidden === false && !document.querySelector("#appDialogLinkButton").hidden';
+    await enterTitle("saved in tab A");
+    await until(async () => await draftTitle() === "saved in tab A", "first tab commit");
+    await enterTitle(draftWithReferencePrefix, sessionId);
+    await delay(250);
+    assert.equal(await evaluate(conflictOpen, sessionId), false);
+    assert.equal(await draftTitle(), "saved in tab A");
+    await enterTitle("unsaved in tab B", sessionId);
+    await until(() => evaluate(conflictOpen, sessionId), "second tab conflict dialog");
+    assert.equal(await draftTitle(), "saved in tab A");
+    assert.equal(await titleInTab(sessionId), "unsaved in tab B");
+    await evaluate(`window.auditDraftBackup = null;
+      const originalCreate = URL.createObjectURL;
+      URL.createObjectURL = blob => {
+        if (blob.type.startsWith("application/json")) window.auditDraftBackup = blob;
+        return originalCreate.call(URL, blob);
+      };
+      HTMLAnchorElement.prototype.click = () => {};
+      document.querySelector("#appDialogConfirmButton").click();
+    `, sessionId);
+    const conflictBackup = await until(() => evaluate('window.auditDraftBackup?.text().then(JSON.parse)', sessionId), "local conflict backup");
+    assert.equal(conflictBackup.data.recordTitle, "unsaved in tab B");
+    await enterTitle("still local in B", sessionId);
+    await delay(250);
+    assert.equal(await draftTitle(), "saved in tab A");
+
+    await send("Page.navigate", { url:otherTabUrl + "-reload-test" }, sessionId);
+    await until(() => evaluate('location.search.endsWith("-reload-test") && ' + readyToEdit, sessionId), "second tab refreshed");
+    assert.equal(await titleInTab(sessionId), "saved in tab A");
+    await enterTitle("next save in tab A");
+    await until(async () => await draftTitle() === "next save in tab A", "next first tab commit");
+    await enterTitle("discard in tab B", sessionId);
+    await until(() => evaluate(conflictOpen, sessionId), "conflict before reload");
+    await evaluate('document.querySelector("#appDialogLinkButton").click()', sessionId);
+    await until(async () => await titleInTab(sessionId) === "next save in tab A", "reload from conflict dialog");
+    assert.equal(await draftTitle(), "next save in tab A");
     assert.deepEqual(pageErrors, []);
-    console.log("[qa-browser] OK: mobile draft flush, restore, import rejection, collection rename and backup, five PNG templates");
+    console.log("[qa-browser] OK: draft restore, import rejection, collection rename/backup, PNG templates and two-tab conflicts");
   } finally {
     socket?.close();
     if (browser && browser.exitCode === null) {
