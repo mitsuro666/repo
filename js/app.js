@@ -550,7 +550,6 @@
     const storedImageReferencePromiseByDataUrl = new Map();
     const storedImageDataUrlPromiseByReference = new Map();
     let storedImageRestoreWarned = false;
-    let lastPersistedStoredState = null;
     let storedImageGcTimer = 0;
     let collectionStorageReadyForGc = false;
     let collectionStoredImageReferencesReader = async () => [];
@@ -1383,7 +1382,7 @@
       if (!shouldClean || !await showAppConfirm(UI_STORAGE_CLEAN_CONFIRM)) return;
       try {
         if (!await saveState()) throw new Error("Current state could not be saved before cleanup");
-        const result = await garbageCollectStoredImages(lastPersistedStoredState, true);
+        const result = await garbageCollectStoredImages(null, true);
         const nextEstimateText = await browserStorageEstimateText();
         await showAppAlert(
           UI_STORAGE_CLEAN_RESULT_PREFIX + result.deleted + UI_STORAGE_CLEAN_RESULT_SUFFIX
@@ -4336,12 +4335,18 @@
       }
     }
 
-    async function garbageCollectStoredImages(storedState, force = false) {
-      if (!storedState || !collectionStorageReadyForGc) return { deleted: 0, kept: 0 };
-      const liveReferences = collectStoredImageReferences(storedState);
+    async function liveStoredImageReferences(pendingState) {
+      const liveReferences = collectStoredImageReferences(pendingState);
+      collectStoredImageReferences(await readStateFromIndexedDb(), liveReferences);
       const collectionReferences = await collectionStoredImageReferencesReader();
       collectionReferences.forEach((reference) => liveReferences.add(reference));
+      return liveReferences;
+    }
+
+    async function garbageCollectStoredImages(pendingState, force = false) {
+      if (!collectionStorageReadyForGc) return { deleted: 0, kept: 0 };
       const { imageKeys, metaKeys, metadata } = await storedImageKeysAndMetadata();
+      const liveReferences = await liveStoredImageReferences(pendingState);
       const allReferences = Array.from(new Set(imageKeys.concat(metaKeys)));
       const now = Date.now();
       const missingMetadata = [];
@@ -4364,9 +4369,6 @@
           expiredReferences.forEach((reference) => {
             imageStore.delete(reference);
             metaStore.delete(reference);
-            const dataUrl = storedImageDataUrlByReference.get(reference);
-            storedImageDataUrlByReference.delete(reference);
-            if (dataUrl) storedImageReferenceByDataUrl.delete(dataUrl);
           });
           transaction.oncomplete = () => resolve();
           transaction.onerror = () => reject(transaction.error || new Error("Image cleanup failed"));
@@ -4375,12 +4377,20 @@
       } finally {
         db.close();
       }
+      expiredReferences.forEach((reference) => {
+        const dataUrl = storedImageDataUrlByReference.get(reference);
+        storedImageDataUrlByReference.delete(reference);
+        if (storedImageReferenceByDataUrl.get(dataUrl) === reference) storedImageReferenceByDataUrl.delete(dataUrl);
+      });
       return { deleted: expiredReferences.length, kept: allReferences.length - expiredReferences.length };
     }
 
-    async function clearRebuildableImageCache() {
+    async function clearRebuildableImageCache(pendingState = null) {
+      if (!collectionStorageReadyForGc) return 0;
       const { imageKeys, metadata } = await storedImageKeysAndMetadata();
-      const cacheReferences = imageKeys.filter((reference) => metadata.get(reference)?.cache === true && metadata.get(reference)?.rebuildUrl);
+      const liveReferences = await liveStoredImageReferences(pendingState);
+      const cacheReferences = imageKeys.filter((reference) => !liveReferences.has(reference)
+        && metadata.get(reference)?.cache === true && metadata.get(reference)?.rebuildUrl);
       if (!cacheReferences.length) return 0;
       const db = await openImageDatabase();
       try {
@@ -4398,11 +4408,10 @@
       return cacheReferences.length;
     }
 
-    function scheduleStoredImageGarbageCollection(storedState = lastPersistedStoredState) {
-      if (storedState) lastPersistedStoredState = storedState;
+    function scheduleStoredImageGarbageCollection() {
       window.clearTimeout(storedImageGcTimer);
       storedImageGcTimer = window.setTimeout(() => {
-        void garbageCollectStoredImages(lastPersistedStoredState).catch((error) => {
+        void garbageCollectStoredImages(null).catch((error) => {
           console.warn("Stored image cleanup skipped", error);
         });
       }, 5000);
@@ -6631,7 +6640,7 @@
             } catch (writeError) {
               if (!isStorageQuotaError(writeError)) throw writeError;
               await garbageCollectStoredImages(storedState);
-              const clearedCacheCount = await clearRebuildableImageCache();
+              const clearedCacheCount = await clearRebuildableImageCache(storedState);
               if (clearedCacheCount) console.info("Cleared rebuildable image cache", clearedCacheCount);
               await writeAndVerify();
             }
@@ -6656,8 +6665,7 @@
         } catch (markerError) {
           console.warn("IndexedDB state marker save failed", markerError);
         }
-        lastPersistedStoredState = storedState;
-        scheduleStoredImageGarbageCollection(storedState);
+        scheduleStoredImageGarbageCollection();
         return true;
       } catch (error) {
         if (isTransientStorageError(error) && document.visibilityState === "hidden") {
@@ -6832,7 +6840,6 @@
         };
       }
       if (isRecordObject(state)) {
-        lastPersistedStoredState = state;
         if (loadedFromLegacyLocalStorage || Number(state.storageSchemaVersion) < STORAGE_SCHEMA_VERSION) {
           await persistState(state);
         }

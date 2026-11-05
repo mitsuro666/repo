@@ -169,13 +169,44 @@ const statePersistence = loadFunctions([
   const COMPACT_CONTINUATION_STORAGE_KEY = "compact";
   const STORAGE_SCHEMA_VERSION = 2;
   let stateUsesIndexedDb = true;
-  let lastPersistedStoredState;
   let stateSaveDeferredUntilVisible = false;
   const localStorage = { getItem:() => null, setItem() {}, removeItem() {} };
   const document = { visibilityState:"hidden" };
   const serializeStateImageReferences = async state => state;
   const writeStateToIndexedDb = state => globalThis.__qaWriteState(state);
   const scheduleStoredImageGarbageCollection = () => {};
+`);
+
+const imageCleanup = loadFunctions([
+  "collectStoredImageReferences",
+  "liveStoredImageReferences",
+  "garbageCollectStoredImages",
+  "clearRebuildableImageCache"
+], `
+  const STATE_IMAGE_REFERENCE_PREFIX = "idb-image-v1:";
+  const STORED_IMAGE_GC_GRACE_MS = 1;
+  const collectionStorageReadyForGc = true;
+  const readStateFromIndexedDb = async () => ({ cover:"idb-image-v1:committed" });
+  const collectionStoredImageReferencesReader = async () => ["idb-image-v1:collection"];
+  const storedImageDataUrlByReference = new Map();
+  const storedImageReferenceByDataUrl = new Map();
+  const IMAGE_DB_STORE = "images";
+  const IMAGE_DB_META_STORE = "image-meta";
+  const keys = ["committed", "pending", "collection", "orphan"].map(key => STATE_IMAGE_REFERENCE_PREFIX + key);
+  const storedImageKeysAndMetadata = async () => ({
+    imageKeys:keys, metaKeys:keys,
+    metadata:new Map(keys.map(key => [key, { createdAt:1, cache:true, rebuildUrl:"https://example.invalid" }]))
+  });
+  const openImageDatabase = async () => ({
+    close() {},
+    transaction() {
+      const tx = {
+        objectStore: name => ({ delete: key => globalThis.__qaImageDeletes.push([name, key]) })
+      };
+      queueMicrotask(() => tx.oncomplete());
+      return tx;
+    }
+  });
 `);
 
 (async () => {
@@ -197,6 +228,15 @@ const statePersistence = loadFunctions([
   globalThis.__qaWriteState = async () => { throw new DOMException("Suspended", "AbortError"); };
   assert.strictEqual(await statePersistence.persistState({ recordTitle:"unsaved draft" }), false);
   delete globalThis.__qaWriteState;
+  const pendingState = { cover:"idb-image-v1:pending" };
+  globalThis.__qaImageDeletes = [];
+  assert.deepStrictEqual(await imageCleanup.garbageCollectStoredImages(pendingState, true), { deleted:1, kept:3 });
+  assert.deepStrictEqual(globalThis.__qaImageDeletes.splice(0), [
+    ["images", "idb-image-v1:orphan"], ["image-meta", "idb-image-v1:orphan"]
+  ]);
+  assert.strictEqual(await imageCleanup.clearRebuildableImageCache(pendingState), 1);
+  assert.deepStrictEqual(globalThis.__qaImageDeletes, [["images", "idb-image-v1:orphan"]]);
+  delete globalThis.__qaImageDeletes;
   console.log("[qa-tests] OK: all assertions passed");
 })().catch((error) => {
   console.error(error && error.stack || error);
