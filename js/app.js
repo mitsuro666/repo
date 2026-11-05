@@ -6609,10 +6609,6 @@
     async function persistState(state) {
       let storedState = null;
       try {
-        if (document.visibilityState === "hidden") {
-          stateSaveDeferredUntilVisible = true;
-          return true;
-        }
         const requiresMigrationVerification = !stateUsesIndexedDb || Boolean(localStorage.getItem(STORAGE_KEY));
         let retryIndex = 0;
         while (true) {
@@ -6621,10 +6617,6 @@
               ...state,
               storageSchemaVersion: STORAGE_SCHEMA_VERSION
             });
-            if (document.visibilityState === "hidden") {
-              stateSaveDeferredUntilVisible = true;
-              return true;
-            }
             const writeAndVerify = async () => {
               await writeStateToIndexedDb(storedState);
               if (requiresMigrationVerification) {
@@ -6648,7 +6640,7 @@
             if (!isTransientStorageError(writeError)) throw writeError;
             if (document.visibilityState === "hidden") {
               stateSaveDeferredUntilVisible = true;
-              return true;
+              return false;
             }
             if (retryIndex >= STATE_WRITE_RETRY_DELAYS_MS.length) throw writeError;
             const retryDelay = STATE_WRITE_RETRY_DELAYS_MS[retryIndex];
@@ -6670,7 +6662,7 @@
       } catch (error) {
         if (isTransientStorageError(error) && document.visibilityState === "hidden") {
           stateSaveDeferredUntilVisible = true;
-          return true;
+          return false;
         }
         console.warn("IndexedDB state save failed", error, {
           visibilityState: document.visibilityState,
@@ -6701,9 +6693,11 @@
           ? payload.version
           : "";
         if (!nextVersion || nextVersion === APP_VERSION) return false;
-        window.clearTimeout(scheduleSave.timer);
+        if (document.visibilityState === "hidden") return false;
+        cancelScheduledStateSave();
         commitCompactContinuationReviewText();
-        if (!await saveState()) return false;
+        const saved = saveState();
+        if (!await saved || document.visibilityState === "hidden" || stateSaveQueue !== saved || scheduleSave.timer != null) return false;
         appUpdateReloading = true;
         const reloadUrl = new URL(window.location.href);
         reloadUrl.searchParams.set("app-version", nextVersion);
@@ -6853,8 +6847,18 @@
     }
 
     function scheduleSave() {
+      cancelScheduledStateSave();
+      scheduleSave.timer = window.setTimeout(() => {
+        scheduleSave.timer = null;
+        saveState();
+      }, 80);
+    }
+
+    function cancelScheduledStateSave() {
+      if (scheduleSave.timer == null) return false;
       window.clearTimeout(scheduleSave.timer);
-      scheduleSave.timer = window.setTimeout(saveState, 80);
+      scheduleSave.timer = null;
+      return true;
     }
 
     function resetCoverImageState() {
@@ -11844,24 +11848,22 @@
     restoreActiveMenu();
     restoreMainPage();
     scrollActivePickerIntoView();
-    function deferStateSaveForPageSuspension() {
-      window.clearTimeout(scheduleSave.timer);
-      commitCompactContinuationReviewText();
-      stateSaveDeferredUntilVisible = true;
+    function flushStateSaveForPageSuspension() {
+      const changed = commitCompactContinuationReviewText();
+      if (cancelScheduledStateSave() || changed) void saveState();
     }
     function resumeDeferredStateSave() {
       if (!stateSaveDeferredUntilVisible || document.visibilityState === "hidden") return;
       stateSaveDeferredUntilVisible = false;
       saveState();
     }
-    window.addEventListener("beforeunload", deferStateSaveForPageSuspension);
-    window.addEventListener("pagehide", deferStateSaveForPageSuspension);
+    window.addEventListener("pagehide", flushStateSaveForPageSuspension);
     window.addEventListener("pageshow", () => {
       resumeDeferredStateSave();
       void checkForAppUpdate();
     });
     document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "hidden") deferStateSaveForPageSuspension();
+      if (document.visibilityState === "hidden") flushStateSaveForPageSuspension();
       else {
         resumeDeferredStateSave();
         void checkForAppUpdate();

@@ -107,6 +107,7 @@ assert.deepStrictEqual(core.normalizeContinuationPageState({ current:-4, pages:"
 const compactSnapshot = loadFunctions([
   "isRecordObject",
   "normalizeContinuationPageState",
+  "normalizeCompactContinuationPageState",
   "readCompactContinuationSnapshot"
 ], `
   const COMPACT_CONTINUATION_STORAGE_KEY = "test";
@@ -115,7 +116,9 @@ const compactSnapshot = loadFunctions([
 globalThis.__qaCompactSnapshotValue = "[]";
 assert.strictEqual(compactSnapshot.readCompactContinuationSnapshot(), null);
 globalThis.__qaCompactSnapshotValue = '{"current":1,"pages":["续页"]}';
-assert.deepStrictEqual(compactSnapshot.readCompactContinuationSnapshot(), { current:1, pages:["续页"] });
+assert.deepStrictEqual(compactSnapshot.readCompactContinuationSnapshot(), {
+  current:1, pages:["续页"], singleColumnPages:[true]
+});
 delete globalThis.__qaCompactSnapshotValue;
 
 assert.strictEqual(core.normalizeCardDateValue("2026年08月30日"), "2026-08-30");
@@ -155,6 +158,26 @@ const images = loadFunctions([
   "collectStoredImageReferences"
 ], 'const STATE_IMAGE_REFERENCE_PREFIX = "idb-image-v1:";');
 
+const statePersistence = loadFunctions([
+  "isStorageQuotaError",
+  "isTransientStorageError",
+  "persistState"
+], `
+  const STORAGE_KEY = "legacy";
+  const STATE_STORAGE_MODE_KEY = "mode";
+  const STATE_STORAGE_MODE_INDEXED_DB = "indexeddb";
+  const COMPACT_CONTINUATION_STORAGE_KEY = "compact";
+  const STORAGE_SCHEMA_VERSION = 2;
+  let stateUsesIndexedDb = true;
+  let lastPersistedStoredState;
+  let stateSaveDeferredUntilVisible = false;
+  const localStorage = { getItem:() => null, setItem() {}, removeItem() {} };
+  const document = { visibilityState:"hidden" };
+  const serializeStateImageReferences = async state => state;
+  const writeStateToIndexedDb = state => globalThis.__qaWriteState(state);
+  const scheduleStoredImageGarbageCollection = () => {};
+`);
+
 (async () => {
   const mapped = await images.mapStateImageValues({
     cover:"data:image/png;base64,AA", nested:["text", "idb-image-v1:one"]
@@ -167,6 +190,13 @@ const images = loadFunctions([
     Array.from(images.collectStoredImageReferences({ a:"idb-image-v1:one", b:["idb-image-v1:two", "x"] })).sort(),
     ["idb-image-v1:one", "idb-image-v1:two"]
   );
+  const writes = [];
+  globalThis.__qaWriteState = async state => { writes.push(state); };
+  assert.strictEqual(await statePersistence.persistState({ recordTitle:"hidden draft" }), true);
+  assert.deepStrictEqual(writes, [{ recordTitle:"hidden draft", storageSchemaVersion:2 }]);
+  globalThis.__qaWriteState = async () => { throw new DOMException("Suspended", "AbortError"); };
+  assert.strictEqual(await statePersistence.persistState({ recordTitle:"unsaved draft" }), false);
+  delete globalThis.__qaWriteState;
   console.log("[qa-tests] OK: all assertions passed");
 })().catch((error) => {
   console.error(error && error.stack || error);
