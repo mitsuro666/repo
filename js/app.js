@@ -13767,7 +13767,11 @@
         }
         storedWorks = storedWorks.filter((work) => isRecordObject(work) && String(work.id ?? "").trim());
         if (storedWorks.some((work) => String(work?.cover || "").startsWith("data:image/"))) {
-          await putWorks(storedWorks);
+          try {
+            await putWorks(storedWorks);
+          } catch (error) {
+            console.warn("Legacy collection cover migration failed", error);
+          }
         }
         return storedWorks;
       }
@@ -13850,7 +13854,21 @@
       async function exportCollectionBackup() {
         try {
           const backupWorks = [];
-          for (const work of records) backupWorks.push({ ...work, cover: await resolveStoredImageReferenceSafely(work.cover) });
+          const failedCovers = [];
+          for (const work of records) {
+            try {
+              backupWorks.push({ ...work, cover: await resolveStoredImageReference(work.cover) });
+            } catch (error) {
+              failedCovers.push({ id:work.id, error });
+              backupWorks.push({ ...work, cover:"" });
+            }
+          }
+          if (failedCovers.length) {
+            const first = failedCovers[0];
+            const detail = first.id + ": " + (first.error?.message || UI_AUTO_SAVE_UNAVAILABLE_REASON);
+            const message = failedCovers.length + " " + String.fromCharCode(0x5f20, 0x5c01, 0x9762, 0x8bfb, 0x53d6, 0x5931, 0x8d25, 0x3002, 0x662f, 0x5426, 0x7ee7, 0x7eed, 0x5bfc, 0x51fa, 0x7f3a, 0x5c11, 0x8fd9, 0x4e9b, 0x5c01, 0x9762, 0x7684, 0x5907, 0x4efd, 0xff1f) + "\n" + detail;
+            if (!await showAppConfirm(message)) return;
+          }
           const payload = { type:COLLECTION_BACKUP_TYPE, version:COLLECTION_BACKUP_VERSION, exportedAt:new Date().toISOString(), works:backupWorks, customTags:customCollectionTags, removedTags:removedCollectionTags };
           const blob = new Blob([JSON.stringify(payload, null, 2)], { type:"application/json" });
           const url = URL.createObjectURL(blob);
@@ -13878,11 +13896,13 @@
           if (!Array.isArray(imported)) throw new Error("Invalid collection records");
           const importedIds = new Set();
           imported.forEach(work => {
-            if (!work || typeof work !== "object" || Array.isArray(work) || !String(work.id ?? "").trim()) throw new Error("Invalid collection record");
+            if (!isRecordObject(work) || !(typeof work.id === "string" || Number.isFinite(work.id)) || !String(work.id).trim()) throw new Error("Invalid collection record ID");
             const id = String(work.id);
             if (importedIds.has(id)) throw new Error("Duplicate collection record id");
             importedIds.add(id);
             if (work.tags != null && (!Array.isArray(work.tags) || work.tags.some(name => typeof name !== "string"))) throw new Error("Invalid collection record tags");
+            if (work.title != null && typeof work.title !== "string") throw new Error("Invalid collection record title");
+            if (work.cv != null && typeof work.cv !== "string") throw new Error("Invalid collection record CV");
           });
           const importedCustomTags = legacyArray || payload.version < 2 ? [] : payload.customTags;
           const importedRemovedTags = legacyArray || payload.version < 2 ? [] : payload.removedTags;
@@ -13902,7 +13922,8 @@
           showAppAlert("已导入 " + imported.length + " 条收藏记录");
         } catch (error) {
           console.error("Import collection failed", error);
-          showAppAlert("收藏备份导入失败，请确认文件格式正确。");
+          const detail = [error?.name, error?.message].filter(Boolean).join(": ");
+          showAppAlert(String.fromCharCode(0x6536, 0x85cf, 0x5907, 0x4efd, 0x5bfc, 0x5165, 0x5931, 0x8d25, 0xff1a) + (detail || UI_AUTO_SAVE_UNAVAILABLE_REASON));
         }
       }
       async function importCollectionByRj() {

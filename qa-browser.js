@@ -169,6 +169,51 @@ async function run() {
     assert.equal(await evaluate('document.querySelector("#recordTitle").textContent'), "last mobile edit");
     assert.equal(await draftTitle(), "last mobile edit");
 
+    await evaluate('document.querySelector("#appDialogConfirmButton").click(); document.querySelector(\'[data-page="template"]\').click()');
+    for (const template of ["full", "compact", "grid9", "quick", "trio"]) {
+      await evaluate(`document.querySelector('[data-template="${template}"]').click();
+        if ("${template}" === "full" || "${template}" === "compact") document.querySelector("#templateAddPage").click();
+        document.querySelector("#downloadButton").click();`);
+      const imageReady = '(() => { const image = document.querySelector("#exportPreviewImage"); return !document.querySelector("#exportModal").hidden && image.complete && image.naturalWidth > 0; })()';
+      await until(() => evaluate(imageReady), template + " mobile export");
+      const dimensions = () => evaluate('(() => { const image = document.querySelector("#exportPreviewImage"); return [image.naturalWidth, image.naturalHeight]; })()');
+      assert.deepEqual(await dimensions(), [1080, 1440]);
+      if (template === "full" || template === "compact") {
+        assert.equal(await evaluate('document.querySelector("#exportPageCount").textContent'), "02 / 02");
+        await evaluate('document.querySelector("#exportPrevPage").click()');
+        await until(() => evaluate(imageReady), template + " export first page");
+        assert.deepEqual(await dimensions(), [1080, 1440]);
+        assert.equal(await evaluate('document.querySelector("#exportPageCount").textContent'), "01 / 02");
+      }
+      await evaluate('document.querySelector("#modalCloseButton").click()');
+    }
+
+    await evaluate(`auditDb("otome-record-card-collection", "works", "readwrite",
+      store => store.add({ id:"RJ10004", title:"Missing cover", tags:[], cover:"idb-image-v1:missing" }));`);
+    await send("Page.navigate", { url:url + "?audit=backup" });
+    await until(() => evaluate('!!document.querySelector(\'#collectionGrid [data-id="RJ10004"]\')'), "collection with missing cover");
+    await evaluate(`window.auditBackups = [];
+      const originalCreate = URL.createObjectURL;
+      URL.createObjectURL = blob => {
+        if (blob.type === "application/json") window.auditBackups.push(blob);
+        return originalCreate.call(URL, blob);
+      };
+      const originalClick = HTMLAnchorElement.prototype.click;
+      HTMLAnchorElement.prototype.click = function() {
+        if (!this.download?.endsWith(".json")) originalClick.call(this);
+      };
+      document.querySelector("#collectionExportButton").click();`);
+    const backupPrompt = 'document.querySelector("#appDialogModal")?.hidden === false && document.querySelector("#appDialogMessage").textContent.includes("RJ10004")';
+    await until(() => evaluate(backupPrompt), "partial backup confirmation");
+    assert.equal(await evaluate("auditBackups.length"), 0);
+    await evaluate('document.querySelector("#appDialogCancelButton").click(); document.querySelector("#collectionExportButton").click();');
+    await until(() => evaluate(backupPrompt), "partial backup confirmation after cancellation");
+    assert.equal(await evaluate("auditBackups.length"), 0);
+    await evaluate('document.querySelector("#appDialogConfirmButton").click()');
+    const backup = await until(() => evaluate('auditBackups[0]?.text().then(JSON.parse)'), "confirmed partial backup");
+    assert.equal(backup.works.find(work => work.id === "RJ10004").cover, "");
+    assert.equal(backup.works.find(work => work.id === "RJ10003").title, "Original record");
+
     await send("Page.addScriptToEvaluateOnNewDocument", { source:`
       if (location.search === "?audit=blocked") {
         window.auditRestoreFailure = "armed";
@@ -192,7 +237,7 @@ async function run() {
     await delay(250);
     assert.equal(await draftTitle(), "last mobile edit");
     assert.deepEqual(pageErrors, []);
-    console.log("[qa-browser] OK: mobile draft flush, reload, collection rename/rollback, invalid import and failed restore");
+    console.log("[qa-browser] OK: mobile draft flush, restore, import rejection, collection rename and backup, five PNG templates");
   } finally {
     socket?.close();
     if (browser && browser.exitCode === null) {
