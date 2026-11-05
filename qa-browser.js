@@ -95,6 +95,7 @@ async function run() {
       return result.value;
     }
     await send("Runtime.enable");
+    await send("Page.enable");
     await send("Emulation.setDeviceMetricsOverride", { width:390, height:844, deviceScaleFactor:2, mobile:true });
     await send("Emulation.setTouchEmulationEnabled", { enabled:true });
     const url = "http://127.0.0.1:" + server.address().port + "/";
@@ -156,8 +157,42 @@ async function run() {
     await saveAs("RJ10003");
     await until(async () => (await works()).some(work => work.id === "RJ10003"), "atomic collection rename");
     assert.deepEqual((await works()).map(work => work.id), ["RJ10002", "RJ10003"]);
+
+    await until(() => evaluate('!document.querySelector("#appDialogModal").hidden'), "collection success dialog");
+    await evaluate(`document.querySelector("#appDialogConfirmButton").click();
+      const input = document.querySelector("#importDataInput");
+      const transfer = new DataTransfer();
+      transfer.items.add(new File(['{"type":"collection","works":[]}'], "wrong-backup.json", { type:"application/json" }));
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles:true }));`);
+    await until(() => evaluate('!document.querySelector("#appDialogModal").hidden'), "invalid project import dialog");
+    assert.equal(await evaluate('document.querySelector("#recordTitle").textContent'), "last mobile edit");
+    assert.equal(await draftTitle(), "last mobile edit");
+
+    await send("Page.addScriptToEvaluateOnNewDocument", { source:`
+      if (location.search === "?audit=blocked") {
+        window.auditRestoreFailure = "armed";
+        const open = IDBFactory.prototype.open;
+        IDBFactory.prototype.open = function(name, ...args) {
+          if (name !== "otome-record-card-state-v1") return open.call(this, name, ...args);
+          IDBFactory.prototype.open = open;
+          window.auditRestoreFailure = "fired";
+          const request = { error:new DOMException("Simulated storage interruption", "AbortError") };
+          setTimeout(() => request.onerror(), 0);
+          return request;
+        };
+      }
+    ` });
+    await send("Page.navigate", { url:url + "?audit=blocked" });
+    await until(() => evaluate('location.search === "?audit=blocked" && window.auditRestoreFailure === "fired"'), "simulated IndexedDB read failure");
+    await until(() => evaluate('document.querySelector("#appDialogModal")?.hidden === false'), "restore error dialog");
+    await evaluate("window.auditDb = " + dbHelper);
+    await evaluate(`document.querySelector("#recordTitle").textContent = "cannot replace stored draft";
+      document.querySelector("#recordTitle").dispatchEvent(new Event("input", { bubbles:true }));`);
+    await delay(250);
+    assert.equal(await draftTitle(), "last mobile edit");
     assert.deepEqual(pageErrors, []);
-    console.log("[qa-browser] OK: mobile viewport draft flush, reload and collection rename/rollback");
+    console.log("[qa-browser] OK: mobile draft flush, reload, collection rename/rollback, invalid import and failed restore");
   } finally {
     socket?.close();
     if (browser && browser.exitCode === null) {

@@ -1651,7 +1651,7 @@
       const pages = Array.isArray(value?.pages)
         ? value.pages.map((page) => typeof page === "string" ? page : String(page?.text || ""))
         : [];
-      const current = Math.max(0, Math.min(pages.length, Number(value?.current) || 0));
+      const current = Math.max(0, Math.min(pages.length, Math.trunc(Number(value?.current) || 0)));
       return { current, pages };
     }
 
@@ -6816,11 +6816,13 @@
 
     async function restoreState() {
       let state;
+      let indexedDbReadError;
       let loadedFromLegacyLocalStorage = false;
       try {
         state = await readStateFromIndexedDb();
         if (isRecordObject(state)) stateUsesIndexedDb = true;
       } catch (error) {
+        indexedDbReadError = error;
         console.warn("IndexedDB state restore failed", error);
       }
       if (!state) {
@@ -6840,7 +6842,7 @@
         };
       }
       if (isRecordObject(state)) {
-        if (loadedFromLegacyLocalStorage || Number(state.storageSchemaVersion) < STORAGE_SCHEMA_VERSION) {
+        if (!indexedDbReadError && (loadedFromLegacyLocalStorage || Number(state.storageSchemaVersion) < STORAGE_SCHEMA_VERSION)) {
           await persistState(state);
         }
         state = await hydrateStateImageReferences(state);
@@ -6850,7 +6852,8 @@
       if (!applyState(state, false)) applyCardTheme(DEFAULT_THEME_ID, false);
       applyTemplateFont(currentTemplate());
       syncTemplateFontMenu();
-      stateRestoreComplete = true;
+      stateRestoreComplete = !indexedDbReadError;
+      if (indexedDbReadError) showAutoSaveFailure(indexedDbReadError);
     }
 
     function scheduleSave() {
@@ -7780,10 +7783,23 @@
       trackFixedUsageEvent("feature-template-data-export-success");
     }
 
-    function normalizeImportedData(raw) {
+    function normalizeImportedData(raw, currentState) {
       if (!isRecordObject(raw)) return null;
-      if (Object.prototype.hasOwnProperty.call(raw, "data")) return isRecordObject(raw.data) ? raw.data : null;
-      return raw;
+      const wrapped = Object.prototype.hasOwnProperty.call(raw, "data");
+      if (wrapped && ((raw.app != null && raw.app !== "otome-record-card") || (raw.version != null && raw.version !== 1))) return null;
+      const data = wrapped ? raw.data : raw;
+      if (!isRecordObject(data)) return null;
+      const fields = Object.keys(currentState).concat("jpTitle", "cnTitle", "paidPrice");
+      const presentFields = fields.filter((field) => Object.prototype.hasOwnProperty.call(data, field));
+      if (!presentFields.some((field) => data[field] != null)) return null;
+      return presentFields.every((field) => {
+        const value = data[field];
+        const expected = currentState[field];
+        if (value == null) return true;
+        if (Array.isArray(expected)) return Array.isArray(value);
+        if (typeof expected === "object") return isRecordObject(value);
+        return typeof value !== "object";
+      }) ? data : null;
     }
 
     function importRecordData(file) {
@@ -7791,14 +7807,23 @@
       const reader = new FileReader();
       reader.onload = async () => {
         try {
-          const data = normalizeImportedData(JSON.parse(String(reader.result || "")));
-          if (!data) throw new Error("empty data");
-          if (!applyState(data, false)) throw new Error("invalid data");
+          if (!stateRestoreComplete) throw new Error(UI_AUTO_SAVE_UNAVAILABLE_REASON);
+          commitCompactContinuationReviewText();
+          const previousState = collectState();
+          const data = normalizeImportedData(JSON.parse(String(reader.result || "")), previousState);
+          if (!data) throw new Error(UI_IMPORT_DATA_FAILED);
+          try {
+            applyState(data, false);
+          } catch (error) {
+            applyState(previousState, false);
+            throw error;
+          }
           if (!await saveState()) throw new Error("state persistence failed");
           trackFixedUsageEvent("feature-template-data-import-success");
         } catch (error) {
           console.error(error);
-          showAppAlert(UI_IMPORT_DATA_FAILED);
+          const detail = error?.message;
+          showAppAlert(detail && detail !== UI_IMPORT_DATA_FAILED ? UI_IMPORT_DATA_FAILED + "\n" + detail : UI_IMPORT_DATA_FAILED);
         } finally {
           importDataInput.value = "";
         }
@@ -11838,19 +11863,21 @@
     reviewChineseCharacterLimits = null;
     void restoreState().then(() => {
       updateReviewCharacterCounts();
-      void requestPersistentStorage();
-      void migrateGrid9CoversToCompact();
-      void migrateQuickCoversToCompact();
-      void migrateTrioCoversToCompact();
+      if (stateRestoreComplete) {
+        void requestPersistentStorage();
+        void migrateGrid9CoversToCompact();
+        void migrateQuickCoversToCompact();
+        void migrateTrioCoversToCompact();
+      }
       restoreMainPage();
       fitStage();
       updateDiscount();
       syncDiscountColor();
       void checkForAppUpdate();
     }).catch((error) => {
-      stateRestoreComplete = true;
       console.error("State restore failed", error);
       applyCardTheme(DEFAULT_THEME_ID, false);
+      showAutoSaveFailure(error);
     });
     restoreActiveMenu();
     restoreMainPage();

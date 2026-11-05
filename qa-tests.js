@@ -92,17 +92,26 @@ assert.deepStrictEqual(core.parseStoredStringArray('["剧情",1,null]'), ["剧�
 assert.deepStrictEqual(core.parseStoredStringArray("{}"), []);
 assert.deepStrictEqual(core.parseStoredStringArray("not-json"), []);
 
-assert.deepStrictEqual(core.normalizeImportedData({ recordTitle:"A" }), { recordTitle:"A" });
-assert.deepStrictEqual(core.normalizeImportedData({ data:{ recordTitle:"A" } }), { recordTitle:"A" });
-assert.strictEqual(core.normalizeImportedData([]), null);
-assert.strictEqual(core.normalizeImportedData({ data:[] }), null);
-assert.strictEqual(core.normalizeImportedData({ data:null }), null);
+const currentDraft = { recordTitle:"draft", continuationPages:{}, tags:[] };
+const normalizeImport = data => core.normalizeImportedData(data, currentDraft);
+assert.deepStrictEqual(normalizeImport({ recordTitle:"A" }), { recordTitle:"A" });
+assert.deepStrictEqual(normalizeImport({ data:{ recordTitle:"A" } }), { recordTitle:"A" });
+assert.deepStrictEqual(normalizeImport({ app:"otome-record-card", version:1, data:{ jpTitle:"old" } }), { jpTitle:"old" });
+assert.strictEqual(normalizeImport([]), null);
+assert.strictEqual(normalizeImport({ data:[] }), null);
+assert.strictEqual(normalizeImport({ data:null }), null);
+assert.strictEqual(normalizeImport({}), null);
+assert.strictEqual(normalizeImport({ type:"collection", works:[] }), null);
+assert.strictEqual(normalizeImport({ app:"otome-record-card", version:2, data:{ recordTitle:"A" } }), null);
+assert.strictEqual(normalizeImport({ recordTitle:"A", continuationPages:[] }), null);
+assert.strictEqual(normalizeImport({ recordTitle:"A", tags:{} }), null);
 
 assert.deepStrictEqual(
   core.normalizeContinuationPageState({ current:99, pages:["一", { text:"二" }, null] }),
   { current:3, pages:["一", "二", ""] }
 );
 assert.deepStrictEqual(core.normalizeContinuationPageState({ current:-4, pages:"bad" }), { current:0, pages:[] });
+assert.deepStrictEqual(core.normalizeContinuationPageState({ current:1.9, pages:["one", "two"] }), { current:1, pages:["one", "two"] });
 
 const compactSnapshot = loadFunctions([
   "isRecordObject",
