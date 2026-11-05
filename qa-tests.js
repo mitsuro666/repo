@@ -167,7 +167,7 @@ assert.deepStrictEqual(storage.mergeStoredState({ storageSchemaVersion:2, record
 const images = loadFunctions([
   "mapStateImageValues",
   "collectStoredImageReferences"
-], 'const STATE_IMAGE_REFERENCE_PREFIX = "idb-image-v1:";');
+], 'const STATE_IMAGE_REFERENCE_PREFIX = "idb-image-v1:";\n' + source.match(/const STATE_IMAGE_FIELDS = new Set\(\[[\s\S]+?\]\);/)[0]);
 
 const statePersistence = loadFunctions([
   "isStorageQuotaError",
@@ -242,11 +242,18 @@ const remoteRequests = loadFunctions(["fetchWithTimeout"], `
 
 (async () => {
   const mapped = await images.mapStateImageValues({
-    cover:"data:image/png;base64,AA", nested:["text", "idb-image-v1:one"]
+    cover:"data:image/png;base64,AA",
+    reviewText:"idb-image-v1:literal text",
+    tags:["data:image/png;base64,not an image"],
+    stickerSources:[{ localSrc:"idb-image-v1:sticker" }],
+    standaloneEditorUndoStack:[{ whiteFog:"idb-image-v1:mask" }]
   }, async (value) => "mapped:" + value);
   assert.deepStrictEqual(mapped, {
     cover:"mapped:data:image/png;base64,AA",
-    nested:["text", "mapped:idb-image-v1:one"]
+    reviewText:"idb-image-v1:literal text",
+    tags:["data:image/png;base64,not an image"],
+    stickerSources:[{ localSrc:"mapped:idb-image-v1:sticker" }],
+    standaloneEditorUndoStack:[{ whiteFog:"mapped:idb-image-v1:mask" }]
   });
   assert.deepStrictEqual(
     Array.from(images.collectStoredImageReferences({ a:"idb-image-v1:one", b:["idb-image-v1:two", "x"] })).sort(),

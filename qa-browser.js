@@ -127,11 +127,26 @@ async function run() {
     await evaluate(`document.querySelector("#recordTitle").textContent = "draft baseline";
       document.querySelector("#recordTitle").dispatchEvent(new Event("input", { bubbles:true }));`);
     await until(async () => await draftTitle() === "draft baseline", "initial draft write");
-    await evaluate(`document.querySelector("#recordTitle").textContent = "last mobile edit";
+    await evaluate(`(async () => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 32;
+      canvas.height = 24;
+      canvas.getContext("2d").fillRect(0, 0, 32, 24);
+      const image = await new Promise(resolve => canvas.toBlob(resolve));
+      const input = document.querySelector("#coverInput");
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([image], "cover.png", { type:"image/png" }));
+      input.files = transfer.files;
+      input.dispatchEvent(new Event("change", { bubbles:true }));
+    })()`);
+    await until(() => evaluate(`auditDb("otome-record-card-state-v1", "editor-projects", "readonly",
+      store => store.get("current")).then(state => state?.coverOriginalSrc?.startsWith("idb-image-v1:"))`), "stored cover reference");
+    const draftWithReferencePrefix = "idb-image-v1:literal text";
+    await evaluate(`document.querySelector("#recordTitle").textContent = ${JSON.stringify(draftWithReferencePrefix)};
       document.querySelector("#recordTitle").dispatchEvent(new Event("input", { bubbles:true }));
       Object.defineProperty(document, "visibilityState", { configurable:true, value:"hidden" });
       document.dispatchEvent(new Event("visibilitychange"));`);
-    await until(async () => await draftTitle() === "last mobile edit", "hidden draft write");
+    await until(async () => await draftTitle() === draftWithReferencePrefix, "hidden draft write");
     await evaluate(`delete document.visibilityState;
       auditDb("otome-record-card-collection", "works", "readwrite",
         store => store.put({ id:"RJ10001", rj:"RJ10001", title:"Original record", tags:[] }));`);
@@ -139,7 +154,8 @@ async function run() {
     const dbHelper = await evaluate("auditDb.toString()");
     await send("Page.navigate", { url:url + "?audit=reload" });
     await until(() => evaluate('!!document.querySelector(\'#collectionGrid [data-id="RJ10001"]\')'), "restored collection");
-    await until(() => evaluate('document.querySelector("#recordTitle")?.textContent === "last mobile edit"'), "restored draft");
+    await until(() => evaluate('document.querySelector("#recordTitle")?.textContent === ' + JSON.stringify(draftWithReferencePrefix)), "restored draft");
+    await until(() => evaluate('document.querySelector("#coverImage").naturalWidth === 32'), "restored cover");
     await evaluate("window.auditDb = " + dbHelper);
     await evaluate(`document.querySelector('[data-page="collection"]').click();
       document.querySelector('#collectionGrid [data-id="RJ10001"]').click();
@@ -166,8 +182,8 @@ async function run() {
       input.files = transfer.files;
       input.dispatchEvent(new Event("change", { bubbles:true }));`);
     await until(() => evaluate('!document.querySelector("#appDialogModal").hidden'), "invalid project import dialog");
-    assert.equal(await evaluate('document.querySelector("#recordTitle").textContent'), "last mobile edit");
-    assert.equal(await draftTitle(), "last mobile edit");
+    assert.equal(await evaluate('document.querySelector("#recordTitle").textContent'), draftWithReferencePrefix);
+    assert.equal(await draftTitle(), draftWithReferencePrefix);
 
     await evaluate('document.querySelector("#appDialogConfirmButton").click(); document.querySelector(\'[data-page="template"]\').click()');
     for (const template of ["full", "compact", "grid9", "quick", "trio"]) {
@@ -235,7 +251,7 @@ async function run() {
     await evaluate(`document.querySelector("#recordTitle").textContent = "cannot replace stored draft";
       document.querySelector("#recordTitle").dispatchEvent(new Event("input", { bubbles:true }));`);
     await delay(250);
-    assert.equal(await draftTitle(), "last mobile edit");
+    assert.equal(await draftTitle(), draftWithReferencePrefix);
     assert.deepEqual(pageErrors, []);
     console.log("[qa-browser] OK: mobile draft flush, restore, import rejection, collection rename and backup, five PNG templates");
   } finally {

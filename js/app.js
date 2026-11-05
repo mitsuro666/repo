@@ -6354,9 +6354,15 @@
       if (valueNode) valueNode.textContent = String(numeric);
     }
 
-    async function mapStateImageValues(value, mapper) {
+    const STATE_IMAGE_FIELDS = new Set([
+      "cover", "coverSrc", "coverOriginalSrc", "coverEditedSrc", "coverMosaicMaskSrc", "coverBlurMaskSrc", "coverWhiteFogMaskSrc",
+      "standaloneOriginalSrc", "standaloneEditedSrc", "standaloneMosaicMaskSrc", "standaloneBlurMaskSrc", "standaloneWhiteFogMaskSrc",
+      "src", "localSrc", "mosaic", "blur", "whiteFog"
+    ]);
+
+    async function mapStateImageValues(value, mapper, field) {
       if (typeof value === "string") {
-        if (value.startsWith("data:image/") || value.startsWith(STATE_IMAGE_REFERENCE_PREFIX)) return mapper(value);
+        if (STATE_IMAGE_FIELDS.has(field) && (value.startsWith("data:image/") || value.startsWith(STATE_IMAGE_REFERENCE_PREFIX))) return mapper(value);
         return value;
       }
       if (Array.isArray(value)) {
@@ -6366,7 +6372,7 @@
       }
       if (value && typeof value === "object") {
         const mappedObject = {};
-        for (const [key, item] of Object.entries(value)) mappedObject[key] = await mapStateImageValues(item, mapper);
+        for (const [key, item] of Object.entries(value)) mappedObject[key] = await mapStateImageValues(item, mapper, key);
         return mappedObject;
       }
       return value;
