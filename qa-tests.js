@@ -15,7 +15,9 @@ function extractFunction(name) {
   const start = source.slice(Math.max(0, functionStart - 6), functionStart) === "async "
     ? functionStart - 6
     : functionStart;
-  const bodyStart = source.indexOf("{", start + marker.length);
+  const signatureEnd = source.indexOf(") {", functionStart + marker.length);
+  if (signatureEnd < 0) throw new Error("Function body not found: " + name);
+  const bodyStart = signatureEnd + 2;
   let depth = 0;
   let quote = "";
   let escaped = false;
@@ -230,6 +232,14 @@ const coverMigration = loadFunctions(["migrateGridCoversToCompact"], `
   const saveState = async () => { globalThis.__qaCoverSaves += 1; };
 `);
 
+const remoteRequests = loadFunctions(["fetchWithTimeout"], `
+  const window = {
+    setTimeout: callback => { globalThis.__qaRequestDeadline = callback; return 1; },
+    clearTimeout: () => { delete globalThis.__qaRequestDeadline; }
+  };
+  const fetch = (_, { signal }) => globalThis.__qaRemoteResponse(signal);
+`);
+
 (async () => {
   const mapped = await images.mapStateImageValues({
     cover:"data:image/png;base64,AA", nested:["text", "idb-image-v1:one"]
@@ -277,6 +287,27 @@ const coverMigration = loadFunctions(["migrateGridCoversToCompact"], `
   delete globalThis.__qaCovers;
   delete globalThis.__qaCoverSaves;
   delete globalThis.__qaCompactCover;
+  let bodyStarted;
+  const readingBody = new Promise(resolve => { bodyStarted = resolve; });
+  globalThis.__qaRemoteResponse = async signal => ({
+    ok:true,
+    json:() => new Promise((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once:true });
+      bodyStarted();
+    })
+  });
+  const stalledBody = remoteRequests.fetchWithTimeout("https://example.invalid", response => response.json());
+  const aborted = assert.rejects(stalledBody, { name:"AbortError" });
+  await readingBody;
+  globalThis.__qaRequestDeadline();
+  await aborted;
+  assert.strictEqual(globalThis.__qaRequestDeadline, undefined);
+  globalThis.__qaRemoteResponse = async () => ({ ok:false, status:503 });
+  await assert.rejects(remoteRequests.fetchWithTimeout("https://example.invalid", () => assert.fail("read non-OK body")), /HTTP 503/);
+  globalThis.__qaRemoteResponse = async () => ({ ok:true, json:async () => ({ ok:true }) });
+  assert.deepStrictEqual(await remoteRequests.fetchWithTimeout("https://example.invalid", response => response.json()), { ok:true });
+  assert.strictEqual(globalThis.__qaRequestDeadline, undefined);
+  delete globalThis.__qaRemoteResponse;
   console.log("[qa-tests] OK: all assertions passed");
 })().catch((error) => {
   console.error(error && error.stack || error);

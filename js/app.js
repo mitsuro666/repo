@@ -3729,11 +3729,13 @@
       return url.toString();
     }
 
-    async function fetchWithTimeout(url, options = {}, timeoutMs = 12000) {
+    async function fetchWithTimeout(url, readBody, options = {}, timeoutMs = 12000) {
       const controller = new AbortController();
       const timer = window.setTimeout(() => controller.abort(), timeoutMs);
       try {
-        return await fetch(url, { ...options, signal: controller.signal });
+        const response = await fetch(url, { ...options, signal: controller.signal });
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return await readBody(response);
       } finally {
         window.clearTimeout(timer);
       }
@@ -3754,9 +3756,7 @@
       let lastError;
       for (const url of attempts) {
         try {
-          const response = await fetchWithTimeout(url, { mode: "cors", credentials: "omit", cache: "no-store" }, 12000);
-          if (!response.ok) throw new Error("HTTP " + response.status);
-          const data = await response.json();
+          const data = await fetchWithTimeout(url, (response) => response.json(), { mode: "cors", credentials: "omit", cache: "no-store" });
           const hasData = Array.isArray(data)
             ? data.length > 0
             : Boolean(data && typeof data === "object" && Object.keys(data).length);
@@ -3792,9 +3792,7 @@
       let lastError;
       for (const url of attempts) {
         try {
-          const response = await fetchWithTimeout(url, { mode: "cors", credentials: "omit" }, 12000);
-          if (!response.ok) throw new Error("HTTP " + response.status);
-          return await response.json();
+          return await fetchWithTimeout(url, (response) => response.json(), { mode: "cors", credentials: "omit" });
         } catch (error) {
           lastError = error;
           console.warn("DLsite translatable fetch failed", url, error);
@@ -3841,9 +3839,8 @@
       let receivedWithoutDiscount = false;
       for (const url of attempts) {
         try {
-          const response = await fetchWithTimeout(url, { mode: "cors", credentials: "omit" }, 12000);
-          if (!response.ok) throw new Error("HTTP " + response.status);
-          const discount = parseDlwatcherLowestDiscount(await response.json(), workno);
+          const data = await fetchWithTimeout(url, (response) => response.json(), { mode: "cors", credentials: "omit" });
+          const discount = parseDlwatcherLowestDiscount(data, workno);
           if (discount !== "") return discount;
           receivedWithoutDiscount = true;
         } catch (error) {
@@ -4228,9 +4225,7 @@
         }
       }
       if (!rebuildUrl) throw new Error("Stored image cache has no rebuild URL");
-      const response = await fetchWithTimeout(rebuildUrl, { mode: "cors", credentials: "omit" }, isMobileView() ? 10000 : 15000);
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      const sourceBlob = await response.blob();
+      const sourceBlob = await fetchWithTimeout(rebuildUrl, (response) => response.blob(), { mode: "cors", credentials: "omit" }, isMobileView() ? 10000 : 15000);
       if (!sourceBlob.type || !sourceBlob.type.startsWith("image/")) throw new Error("Not an image response");
       const image = await loadImage(await blobToDataUrl(sourceBlob));
       const width = image.naturalWidth || image.width || 1;
@@ -4461,9 +4456,7 @@
     async function importCoverFromUrl(url, workno = "") {
       const normalizedUrl = normalizeImageUrl(url);
       if (!normalizedUrl) return false;
-      const response = await fetchWithTimeout(normalizedUrl, { mode: "cors", credentials: "omit" }, isMobileView() ? 10000 : 15000);
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      const blob = await response.blob();
+      const blob = await fetchWithTimeout(normalizedUrl, (response) => response.blob(), { mode: "cors", credentials: "omit" }, isMobileView() ? 10000 : 15000);
       if (!blob.type || !blob.type.startsWith("image/")) throw new Error("Not an image response");
       await setCoverFromDataUrl(await blobToDataUrl(blob), rebuildableRemoteCoverOptions(normalizedUrl, SINGLE_COVER_MAX_SIDE, false, workno));
       return true;
@@ -4807,9 +4800,7 @@
       if (String(src).startsWith("data:image/png")) return src;
       if (String(src).startsWith("data:")) return rasterizeImageToPngDataUrl(src);
       try {
-        const response = await fetchWithTimeout(src, { mode: "cors", credentials: "omit" }, isMobileView() ? 10000 : 15000);
-        if (!response.ok) throw new Error("HTTP " + response.status);
-        const blob = await response.blob();
+        const blob = await fetchWithTimeout(src, (response) => response.blob(), { mode: "cors", credentials: "omit" }, isMobileView() ? 10000 : 15000);
         if (!blob.type || !blob.type.startsWith("image/")) throw new Error("Not an image response");
         return rasterizeImageToPngDataUrl(await blobToDataUrl(blob));
       } catch (error) {
@@ -8569,9 +8560,7 @@
     async function fetchImageAsPngDataUrl(url) {
       const normalizedUrl = normalizeImageUrl(url);
       if (!normalizedUrl) throw new Error("empty image url");
-      const response = await fetchWithTimeout(normalizedUrl, { mode: "cors", credentials: "omit" }, isMobileView() ? 10000 : 15000);
-      if (!response.ok) throw new Error("HTTP " + response.status);
-      const blob = await response.blob();
+      const blob = await fetchWithTimeout(normalizedUrl, (response) => response.blob(), { mode: "cors", credentials: "omit" }, isMobileView() ? 10000 : 15000);
       if (!blob.type || !blob.type.startsWith("image/")) throw new Error("Not an image response");
       return rasterizeImageToPngDataUrl(await blobToDataUrl(blob));
     }
