@@ -72,6 +72,22 @@ summary svg { width: 16px; height: 16px; }
 .display-settings { position: static; }
 .display-settings summary { height: 30px; min-height: 30px; padding: 4px 8px; border-radius: 6px; font-size: 12px; }
 .display-settings .filter-panel { left: 0; width: 220px; }
+.display-panel-sep { height: 1px; margin: 6px 0; background: var(--line); }
+.display-io-btn { width: 100%; min-height: 34px; padding: 5px 8px; border-radius: 6px; font-size: 12px; background: var(--selected); border-color: #cfc6da; }
+.display-io-btn:hover { background: #dad2e4; }
+.io-dialog { width: min(520px, calc(100% - 28px)); color: var(--ink); }
+.io-stats { margin: 12px 0 10px; font-size: 13px; color: var(--muted); }
+.io-file-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.io-file-row button { min-height: 34px; padding: 5px 12px; border-radius: 8px; font-size: 13px; }
+.io-file-name { font-size: 12px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.io-textarea { width: 100%; min-height: 110px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--ink); font: 12px/1.5 ui-monospace, Consolas, monospace; resize: vertical; }
+.io-textarea:focus-visible { outline: none; border-color: var(--ink); }
+.io-status { min-height: 20px; margin: 8px 0 0; font-size: 12px; color: var(--accent); }
+.io-status.is-error { color: #9c3b55; }
+.io-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.io-actions button { flex: 1 1 auto; min-height: 36px; padding: 6px 12px; border-radius: 8px; font-size: 13px; }
+#purchased-import-apply { background: var(--rose); border-color: #c69da3; font-weight: 700; }
+#purchased-import-apply:hover { background: #d8b2b8; }
 #results.hide-rj .rj, #results.hide-price-lowest .price-row { display: none; }
 .batch-pick { display: none; position: absolute; z-index: 2; bottom: 6px; right: 6px; width: 30px; height: 30px; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 5px; background: var(--surface); cursor: pointer; }
 #results.batch-mode .batch-pick { display: flex; }
