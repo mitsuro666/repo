@@ -112,6 +112,12 @@
     }
     return false;
   }
+  function isAboveLowest(work) {
+    const deal = dealPrice(work);
+    const low = effectiveLowest(work);
+    if (deal === null || !low || low.status !== 'ok') return false;
+    return typeof low.price === 'number' && Number.isFinite(low.price) && deal > low.price;
+  }
   function parseDlwatcher(raw, workno) {
     const product = raw && typeof raw === 'object' ? raw : null;
     if (!product) return null;
@@ -252,24 +258,26 @@
     if (!low) return {label: text.lowestNone, cls: '', title: cn(0x70b9,0x51fb,0x7ecf,0x20,0x57,0x6f,0x72,0x6b,0x65,0x72,0x20,0x5b9e,0x65f6,0x67e5,0x8be2,0x53f2,0x4f4e)};
     if (low.status === 'ok') {
       const beat = isBeatLowest(work);
+      const above = isAboveLowest(work);
+      const prefix = beat ? '\u2705' : above ? '\u2757' : '';
       let label = '';
       const details = [];
       if (low.source === 'bulk999_coupon50') {
-        label = text.lowestLabel + '\u00a5' + money.format(low.price) + ' (999\u00d750' + cn(0x5238) + ')';
+        label = prefix + text.lowestLabel + '\u00a5' + money.format(low.price) + ' (999\u00d750' + cn(0x5238) + ')';
         details.push(cn(0x53f2,0x4f4e,0x6765,0x6e90,0xff1a,0x33,0x672c,0x39,0x39,0x39,0xd7,0x35,0x30,0x25,0x4f,0x46,0x46,0x5238,0xff08,0x6298,0x5408,0x20) + '\u00a5' + money.format(low.price) +
           (low.discount != null ? cn(0xff0c,0x7ea6,0x20) + low.discount + '%OFF' : '') + '\uff09');
         if (low.dlw_price != null) {
           details.push('DLwatcher ' + cn(0x53f2,0x4f4e,0xff1a) + (low.dlw_discount != null ? low.dlw_discount + '%OFF ' : '') + '\u00a5' + money.format(low.dlw_price));
         }
       } else if (low.source === 'bulk999') {
-        label = text.lowestLabel + '\u00a5' + money.format(low.price) + ' (3' + cn(0x672c) + '999)';
+        label = prefix + text.lowestLabel + '\u00a5' + money.format(low.price) + ' (3' + cn(0x672c) + '999)';
         details.push(cn(0x53f2,0x4f4e,0x6765,0x6e90,0xff1a,0x33,0x672c,0x39,0x39,0x39,0x65e5,0x5143,0x6d3b,0x52a8,0xff08,0x6298,0x5408,0x20) + '\u00a5' + money.format(low.price) +
           (low.discount != null ? cn(0xff0c,0x7ea6,0x20) + low.discount + '%OFF' : '') + '\uff09');
         if (low.dlw_price != null) {
           details.push('DLwatcher ' + cn(0x53f2,0x4f4e,0xff1a) + (low.dlw_discount != null ? low.dlw_discount + '%OFF ' : '') + '\u00a5' + money.format(low.dlw_price));
         }
       } else {
-        const parts = [text.lowestLabel];
+        const parts = [prefix + text.lowestLabel];
         if (low.discount != null) parts.push(low.discount + '%OFF');
         if (low.price != null) parts.push('\u00a5' + money.format(low.price));
         label = parts.join(' ');
@@ -282,12 +290,13 @@
       if (low.date) details.push(cn(0x8bb0,0x5f55,0x65e5,0x671f,0xff1a) + low.date);
       if (low.source_rj && low.source_rj !== work.rj) details.push(cn(0x53c2,0x8003,0x6bcd,0x4f5c,0xff1a) + low.source_rj);
       if (beat) details.push(cn(0x672c,0x6b21,0x6ee1,0x34,0x53e0,0x5238,0x4f4e,0x4e8e,0x53f2,0x4f4e,0x4ef7,0xff01));
+      else if (above) details.push(cn(0x672c,0x6b21,0x6ee1,0x34,0x53e0,0x5238,0x9ad8,0x4e8e,0x53f2,0x4f4e,0x4ef7));
       details.push(cn(0x70b9,0x51fb,0x7ecf,0x20,0x57,0x6f,0x72,0x6b,0x65,0x72,0x20,0x5237,0x65b0,0x20,0x44,0x4c,0x77,0x61,0x74,0x63,0x68,0x65,0x72));
-      return {label, cls: beat ? 'is-beat' : 'is-ok', title: details.join(' | ')};
+      return {label, cls: beat ? 'is-beat' : above ? 'is-above' : 'is-ok', title: details.join(' | ')};
     }
     if (low.status === 'no_discount') {
       const beat = isBeatLowest(work);
-      return {label: text.lowestNoDiscount, cls: beat ? 'is-beat' : 'is-ok', title: cn(0x44,0x4c,0x77,0x61,0x74,0x63,0x68,0x65,0x72,0x20,0x6682,0x65e0,0x5386,0x53f2,0x6298,0x6263,0x8bb0,0x5f55,0xff0c,0x70b9,0x51fb,0x7ecf,0x20,0x57,0x6f,0x72,0x6b,0x65,0x72,0x20,0x5237,0x65b0)};
+      return {label: (beat ? '\u2705' : '') + text.lowestNoDiscount, cls: beat ? 'is-beat' : 'is-ok', title: cn(0x44,0x4c,0x77,0x61,0x74,0x63,0x68,0x65,0x72,0x20,0x6682,0x65e0,0x5386,0x53f2,0x6298,0x6263,0x8bb0,0x5f55,0xff0c,0x70b9,0x51fb,0x7ecf,0x20,0x57,0x6f,0x72,0x6b,0x65,0x72,0x20,0x5237,0x65b0)};
     }
     if (low.status === 'error') {
       return {label: text.lowestError, cls: 'is-error', title: (cn(0x67e5,0x8be2,0x5931,0x8d25,0xff1a) + (low.error || '')) + ' | ' + cn(0x70b9,0x51fb,0x91cd,0x8bd5)};
@@ -498,7 +507,7 @@
     }
     const info = formatLowestShort(work);
     lowEl.textContent = info.label;
-    lowEl.className = 'cart-price-lowest' + (info.cls === 'is-beat' ? ' is-beat' : '');
+    lowEl.className = 'cart-price-lowest' + (info.cls === 'is-beat' ? ' is-beat' : info.cls === 'is-above' ? ' is-above' : '');
     lowEl.title = info.title;
   }
   function createCartRow(work, index, kind) {
