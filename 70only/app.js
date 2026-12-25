@@ -97,13 +97,15 @@
   try { saved = JSON.parse(sessionStorage.getItem(STORE_KEY) || '{}') || {}; } catch (_) { /* Optional UI preference storage. */ }
   const selectedVoices = new Set((Array.isArray(saved.voices) ? saved.voices : []).filter(name => voiceStats.has(name)));
   const selectedCircles = new Set((Array.isArray(saved.circles) ? saved.circles : []).filter(id => circleStats.has(id)));
-  const languageButtons = [...$('language-filters').querySelectorAll('button[data-language]')];
+  const languageInputs = [...document.querySelectorAll('.display-settings input[data-language]')];
+  const coupon50Filter = $('coupon50-filter');
   const purchasedFilter = $('purchased-filter');
   const beatLowestFilter = $('beat-lowest-filter');
+  let coupon50Mode = ['exclude', 'only'].includes(saved.coupon50) ? saved.coupon50 : 'all';
   let showPurchased = false;
   let onlyBeatLowest = saved.beatLowest === true;
   const selectedLanguages = new Set((Array.isArray(saved.languages) ? saved.languages : [])
-    .filter(key => languageButtons.some(button => button.dataset.language === key)));
+    .filter(key => languageInputs.some(input => input.dataset.language === key)));
   let page = Math.max(1, Math.floor(Number(saved.page) || 1));
   let pageSize = mobile.matches ? 16 : 20;
   let matched = indexed;
@@ -188,7 +190,7 @@
       sessionStorage.setItem(STORE_KEY, JSON.stringify({
         query: $('query').value, sort: $('sort').value,
         voices: [...selectedVoices], circles: [...selectedCircles],
-        languages: [...selectedLanguages], beatLowest: onlyBeatLowest,
+        languages: [...selectedLanguages], beatLowest: onlyBeatLowest, coupon50: coupon50Mode,
         page, scroll: app.scrollTop
       }));
     } catch (_) { /* Browsing still works when storage is unavailable. */ }
@@ -282,20 +284,42 @@
         chips.push(button);
       }
     }
+    for (const input of languageInputs) {
+      const key = input.dataset.language;
+      const selected = selectedLanguages.has(key);
+      input.checked = selected;
+      if (selected) {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'chip';
+        const name = input.parentElement.querySelector('span').textContent;
+        button.textContent = name;
+        button.setAttribute('aria-label', labels.remove + ' ' + name);
+        button.append(icon('close'));
+        button.addEventListener('click', () => { selectedLanguages.delete(key); applyFilters(true); });
+        chips.push(button);
+      }
+    }
     $('selected-filters').replaceChildren(...chips);
     $('selected-filters').hidden = !chips.length;
-    const filterCount = chips.length + selectedLanguages.size + Number(showPurchased) + Number(onlyBeatLowest);
+    const filterCount = chips.length + Number(showPurchased) + Number(onlyBeatLowest) + Number(coupon50Mode !== 'all');
     $('filter-count').textContent = String(filterCount);
     $('filter-count').hidden = !filterCount;
+    if (coupon50Filter) {
+      coupon50Filter.dataset.mode = coupon50Mode;
+      coupon50Filter.classList.toggle('is-present', coupon50Mode !== 'all');
+      coupon50Filter.setAttribute('aria-pressed', String(coupon50Mode !== 'all'));
+      coupon50Filter.textContent = coupon50Mode === 'exclude' ? cn(0x6392,0x9664,0x35,0x30,0x5238) : coupon50Mode === 'only' ? cn(0x4ec5,0x770b,0x35,0x30,0x5238) : cn(0x35,0x30,0x5238);
+      coupon50Filter.title = coupon50Mode === 'exclude'
+        ? cn(0x5df2,0x6392,0x9664,0x66fe,0x8fdb,0x8fc7,0x65e7,0x35,0x30,0x25,0x4f,0x46,0x46,0x5238,0x7684,0x4f5c,0x54c1,0xff08,0x518d,0x70b9,0x5207,0x4e3a,0x4ec5,0x770b,0x35,0x30,0x5238,0xff09)
+        : coupon50Mode === 'only'
+          ? cn(0x4ec5,0x663e,0x793a,0x66fe,0x8fdb,0x8fc7,0x65e7,0x35,0x30,0x25,0x4f,0x46,0x46,0x5238,0x7684,0x4f5c,0x54c1,0xff08,0x518d,0x70b9,0x6062,0x590d,0x5168,0x90e8,0xff09)
+          : cn(0x6309,0x65e7,0x35,0x30,0x25,0x4f,0x46,0x46,0x5238,0x8303,0x56f4,0x7b5b,0x9009,0xff1a,0x70b9,0x31,0x4e0b,0x6392,0x9664,0x66fe,0x8fdb,0x35,0x30,0x5238,0xff0c,0x70b9,0x32,0x4e0b,0x4ec5,0x770b,0x66fe,0x8fdb,0x35,0x30,0x5238);
+    }
     purchasedFilter.classList.toggle('is-present', showPurchased);
     purchasedFilter.setAttribute('aria-pressed', String(showPurchased));
     beatLowestFilter.classList.toggle('is-present', onlyBeatLowest);
     beatLowestFilter.setAttribute('aria-pressed', String(onlyBeatLowest));
-    for (const button of languageButtons) {
-      const selected = selectedLanguages.has(button.dataset.language);
-      button.classList.toggle('is-present', selected);
-      button.setAttribute('aria-pressed', String(selected));
-    }
   }
 
   function languageStates(work) {
@@ -510,6 +534,7 @@
   function applyFilters(resetPage) {
     const tokens = fold($('query').value).trim().split(/\s+/).filter(Boolean);
     matched = indexed.filter(item => tokens.every(token => item.text.includes(token)) &&
+      (coupon50Mode === 'all' || (coupon50Mode === 'exclude' ? !item.work.c50 : Boolean(item.work.c50))) &&
       (showPurchased ? window.DLSITE_CART.isPurchased(item.work.rj) : (!hidePurchased || !window.DLSITE_CART.isPurchased(item.work.rj))) &&
       (!onlyBeatLowest || priceAPI.isBeatLowest(item.work)) &&
       (!selectedVoices.size || item.voices.some(voice => selectedVoices.has(voice))) &&
@@ -555,6 +580,7 @@
     selectedLanguages.clear();
     showPurchased = false;
     onlyBeatLowest = false;
+    coupon50Mode = 'all';
     $('query').value = '';
     $('sort').value = 'default';
     for (const kind of ['voice', 'circle']) {
@@ -570,6 +596,12 @@
   });
   $('search-form').addEventListener('submit', event => { event.preventDefault(); clearTimeout(queryTimer); applyFilters(true); });
   $('sort').addEventListener('change', () => applyFilters(true));
+  if (coupon50Filter) {
+    coupon50Filter.addEventListener('click', () => {
+      coupon50Mode = coupon50Mode === 'all' ? 'exclude' : coupon50Mode === 'exclude' ? 'only' : 'all';
+      applyFilters(true);
+    });
+  }
   purchasedFilter.addEventListener('click', () => {
     showPurchased = !showPurchased;
     applyFilters(true);
@@ -584,10 +616,10 @@
     applyFilters(false);
   });
   window.addEventListener('dlsite-purchases-change', () => applyFilters(false));
-  for (const button of languageButtons) {
-    button.addEventListener('click', () => {
-      const key = button.dataset.language;
-      if (selectedLanguages.has(key)) selectedLanguages.delete(key); else selectedLanguages.add(key);
+  for (const input of languageInputs) {
+    input.addEventListener('change', () => {
+      const key = input.dataset.language;
+      if (input.checked) selectedLanguages.add(key); else selectedLanguages.delete(key);
       applyFilters(true);
     });
   }
