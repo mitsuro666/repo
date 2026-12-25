@@ -245,15 +245,14 @@ dialog h2 { margin: 0; font-size: 20px; }
   .page { padding: max(12px, env(safe-area-inset-top)) 14px max(20px, env(safe-area-inset-bottom)); }
   .heading { flex-wrap: wrap; margin-bottom: 10px; gap: 8px; }
   .heading-title { display: grid; flex-basis: 100%; grid-template-columns: max-content max-content; gap: 0 8px; }
-  .header-actions { margin-left: auto; gap: 8px; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }
+  .header-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 6px; margin-left: 0; }
   h1 { font-size: clamp(19px, 5vw, 23px); letter-spacing: 0; }
   .deadline { display: block; grid-column: 1 / -1; grid-row: 2; margin-left: 0; }
   .heading-title .total { grid-column: 2; grid-row: 1; }
   .total { font-size: 11px; padding: 3px 10px; }
   .header-actions .campaign-link { display: none; }
-  .header-actions .portal-link { min-height: 34px; padding: 6px 10px; font-size: 11px; border-radius: 8px; white-space: nowrap; }
+  .header-actions .portal-link, .header-actions button { width: 100%; min-width: 0; min-height: 34px; padding: 6px 8px; font-size: 12px; border-radius: 8px; white-space: nowrap; }
   .header-actions .portal-link svg { width: 13px; height: 13px; }
-  .header-actions button { min-height: 34px; padding: 6px 10px; font-size: 11px; border-radius: 8px; white-space: nowrap; }
   .toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)) 60px; gap: 8px; }
   .query-wrap { grid-column: 1 / -1; order: 0; height: 38px; gap: 8px; padding: 0 10px; border-radius: 8px; }
   .query-wrap input { font-size: 16px; }
