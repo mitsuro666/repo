@@ -245,14 +245,14 @@ dialog h2 { margin: 0; font-size: 20px; }
   .page { padding: max(12px, env(safe-area-inset-top)) 14px max(20px, env(safe-area-inset-bottom)); }
   .heading { flex-wrap: wrap; margin-bottom: 10px; gap: 8px; }
   .heading-title { display: grid; flex-basis: 100%; grid-template-columns: max-content max-content; gap: 0 8px; }
-  .header-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); width: 100%; gap: 6px; margin-left: 0; }
+  .header-actions { display: flex; flex-wrap: nowrap; width: 100%; gap: 4px; margin-left: 0; }
   h1 { font-size: clamp(19px, 5vw, 23px); letter-spacing: 0; }
   .deadline { display: block; grid-column: 1 / -1; grid-row: 2; margin-left: 0; }
   .heading-title .total { grid-column: 2; grid-row: 1; }
   .total { font-size: 11px; padding: 3px 10px; }
   .header-actions .campaign-link { display: none; }
-  .header-actions .portal-link, .header-actions button { width: 100%; min-width: 0; min-height: 34px; padding: 6px 8px; font-size: 12px; border-radius: 8px; white-space: nowrap; }
-  .header-actions .portal-link svg { width: 13px; height: 13px; }
+  .header-actions .portal-link, .header-actions button { flex: 1 1 auto; width: auto; min-width: 0; min-height: 34px; padding: 6px 5px; font-size: 11px; gap: 3px; border-radius: 8px; white-space: nowrap; }
+  .header-actions .portal-link svg { width: 12px; height: 12px; }
   .toolbar { grid-template-columns: repeat(2, minmax(0, 1fr)) 60px; gap: 8px; }
   .query-wrap { grid-column: 1 / -1; order: 0; height: 38px; gap: 8px; padding: 0 10px; border-radius: 8px; }
   .query-wrap input { font-size: 16px; }
@@ -302,8 +302,8 @@ dialog h2 { margin: 0; font-size: 20px; }
   .page-jump button { width: auto; min-width: 52px; padding: 0 8px; }
   .selected-filters { margin-top: 8px; }
   dialog { padding: 18px; }
-  #cart-open, #favorites-open, #batch-open { gap: 4px; padding: 6px 8px; }
-  #cart-open .cart-count, #favorites-open .cart-count, #batch-open .cart-count { padding: 0 5px; font-size: 10px; }
+  #cart-open, #favorites-open, #batch-open { gap: 3px; padding: 6px 5px; }
+  #cart-open .cart-count, #favorites-open .cart-count, #batch-open .cart-count { padding: 0 4px; font-size: 10px; }
   .batch-pick { bottom: 3px; right: 3px; width: 28px; height: 28px; }
   .cart-dialog { width: calc(100% - 20px); height: calc(100dvh - 24px); max-height: calc(100dvh - 24px); padding: 0; border-radius: 14px; }
   .cart-heading { padding: 14px; }
