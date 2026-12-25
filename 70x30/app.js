@@ -10,16 +10,24 @@
   const displayControls = ['hide-rj', 'hide-price-lowest'];
   let displaySaved = {};
   try { displaySaved = JSON.parse(localStorage.getItem(DISPLAY_KEY) || '{}') || {}; } catch (_) { /* Optional display preferences. */ }
+  let hidePurchased = displaySaved['hide-purchased'] !== false;
+  const hidePurchasedInput = $('hide-purchased');
+  hidePurchasedInput.checked = hidePurchased;
+  function saveDisplayPrefs() {
+    try {
+      localStorage.setItem(DISPLAY_KEY, JSON.stringify({
+        'hide-purchased': hidePurchased,
+        ...Object.fromEntries(displayControls.map(key => [key, $(key).checked]))
+      }));
+    } catch (_) { /* The display switch still works when storage is unavailable. */ }
+  }
   for (const id of displayControls) {
     const input = $(id);
     input.checked = displaySaved[id] === true;
     $('results').classList.toggle(id, input.checked);
     input.addEventListener('change', () => {
       $('results').classList.toggle(id, input.checked);
-      try {
-        localStorage.setItem(DISPLAY_KEY, JSON.stringify(Object.fromEntries(
-          displayControls.map(key => [key, $(key).checked]))));
-      } catch (_) { /* The display switch still works when storage is unavailable. */ }
+      saveDisplayPrefs();
     });
   }
   const mobile = window.matchMedia('(max-width: 640px)');
@@ -502,7 +510,7 @@
   function applyFilters(resetPage) {
     const tokens = fold($('query').value).trim().split(/\s+/).filter(Boolean);
     matched = indexed.filter(item => tokens.every(token => item.text.includes(token)) &&
-      window.DLSITE_CART.isPurchased(item.work.rj) === showPurchased &&
+      (showPurchased ? window.DLSITE_CART.isPurchased(item.work.rj) : (!hidePurchased || !window.DLSITE_CART.isPurchased(item.work.rj))) &&
       (!onlyBeatLowest || priceAPI.isBeatLowest(item.work)) &&
       (!selectedVoices.size || item.voices.some(voice => selectedVoices.has(voice))) &&
       (!selectedCircles.size || selectedCircles.has(item.circleID)) &&
@@ -569,6 +577,11 @@
   beatLowestFilter.addEventListener('click', () => {
     onlyBeatLowest = !onlyBeatLowest;
     applyFilters(true);
+  });
+  hidePurchasedInput.addEventListener('change', () => {
+    hidePurchased = hidePurchasedInput.checked;
+    saveDisplayPrefs();
+    applyFilters(false);
   });
   window.addEventListener('dlsite-purchases-change', () => applyFilters(false));
   for (const button of languageButtons) {

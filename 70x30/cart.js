@@ -398,7 +398,9 @@
     if (!byRJ.has(rj)) return false;
     const next = new Set(purchased);
     if (next.has(rj)) next.delete(rj); else next.add(rj);
-    return persistPurchased(next);
+    const ok = persistPurchased(next);
+    if (ok) window.dispatchEvent(new Event('dlsite-purchases-change'));
+    return ok;
   }
   function toggleFavorite(rj) {
     if (!byRJ.has(rj)) return false;
