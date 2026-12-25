@@ -150,6 +150,8 @@ summary svg { width: 16px; height: 16px; }
 .language-tag[data-language="version"].is-present { background: var(--rose); border-color: #c69da3; }
 .language-tag[data-language="subtitles"].is-present { background: var(--river); border-color: #95abba; }
 .language-tag[data-language="script"].is-present { background: var(--lavender); border-color: #9990ad; }
+#coupon50-filter[data-mode="exclude"] { background: var(--lavender); border-color: #9990ad; color: var(--ink); }
+#coupon50-filter[data-mode="only"] { background: var(--river); border-color: #95abba; color: var(--ink); }
 #purchased-filter.is-present { background: var(--dusk); border-color: #bf997b; }
 #beat-lowest-filter.is-present { background: #dff1e4; border-color: #9cc9aa; color: #255d38; }
 .purchased-badge, .cart-purchased { padding: 2px 5px; border: 1px solid #c69da3; border-radius: 4px; background: var(--rose); color: var(--ink); font-size: 11px; line-height: 1.4; white-space: nowrap; }
