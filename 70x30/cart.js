@@ -372,6 +372,7 @@
     favorites.clear();
     next.forEach(rj => favorites.add(rj));
     syncButtons();
+    window.dispatchEvent(new Event('dlsite-favorites-change'));
     return true;
   }
   function persist(next) {
