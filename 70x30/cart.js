@@ -532,7 +532,7 @@
       if (cache.get(rj) === row) cache.delete(rj);
       cover.replaceChildren(document.createTextNode(document.body.dataset.coverError), badge);
     }, {once: true});
-    if (/^(?:\.\.\/(?:set20261225winter|dlsite-coupon-20261216)\/)?images\/RJ\d+\.webp$/.test(work.bk.path)) {
+    if (/^(?:\.\.\/(?:set20261225winter|dlsite-coupon-20261228)\/)?images\/RJ\d+\.webp$/.test(work.bk.path)) {
       image.src = work.bk.path;
       cover.append(image);
     } else cover.replaceChildren(document.createTextNode(document.body.dataset.coverError), badge);

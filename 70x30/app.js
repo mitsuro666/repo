@@ -403,7 +403,7 @@
         showError(labels.coverError + '\uff1a' + work.bk.path);
       }
     }, {once: true});
-    if (/^(?:\.\.\/(?:set20261225winter|dlsite-coupon-20261216)\/)?images\/RJ\d+\.webp$/.test(work.bk.path)) {
+    if (/^(?:\.\.\/(?:set20261225winter|dlsite-coupon-20261228)\/)?images\/RJ\d+\.webp$/.test(work.bk.path)) {
       image.src = work.bk.path;
       cover.append(image);
     } else {
