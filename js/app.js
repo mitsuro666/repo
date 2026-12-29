@@ -8373,6 +8373,17 @@
       String.fromCharCode(0x6700, 0x53ef, 0x7231),
       String.fromCharCode(0x6700, 0x7f8e, 0x42, 0x4b)
     ];
+    const GRID9_PRESET_ANNUAL_AWARDS = [
+      String.fromCharCode(0x5e74, 0x5ea6, 0x6700, 0x4f73, 0x4eba, 0x6c14),
+      String.fromCharCode(0x5e74, 0x5ea6, 0x6700, 0x4f73, 0x5e05, 0x6c14, 0x62, 0x6b),
+      String.fromCharCode(0x5e74, 0x5ea6, 0x6700, 0x4f73, 0x70, 0x6c, 0x61, 0x79),
+      String.fromCharCode(0x5e74, 0x5ea6, 0x6700, 0x4f73, 0x9ed1, 0x8f66),
+      String.fromCharCode(0x5e74, 0x5ea6, 0x6700, 0x4f73, 0x88ab, 0x51ff, 0x9192),
+      String.fromCharCode(0x5e74, 0x5ea6, 0x6700, 0x4f73, 0x7eaf, 0x7231),
+      String.fromCharCode(0x5e74, 0x5ea6, 0x6700, 0x4f73, 0x6e29, 0x67d4),
+      String.fromCharCode(0x5e74, 0x5ea6, 0x6700, 0x4f73, 0x52a9, 0x7720),
+      String.fromCharCode(0x5e74, 0x5ea6, 0x6700, 0x4f73, 0x5267, 0x60c5)
+    ];
 
     function limitedGrid9ReviewText(value, input) {
       return limitedByMeasuredLines(value, input, GRID9_REVIEW_LINE_WIDTH, GRID9_REVIEW_MAX_LINES);
@@ -8907,7 +8918,16 @@
     }
 
     function applyGrid9Preset(key) {
-      const preset = key === "voice" ? GRID9_PRESET_VOICE : (key === "summary" ? GRID9_PRESET_SUMMARY : null);
+      const preset = {
+        summary: GRID9_PRESET_SUMMARY,
+        voice: GRID9_PRESET_VOICE,
+        annualAwards: GRID9_PRESET_ANNUAL_AWARDS
+      }[key];
+      if (key === "annualAwards") {
+        grid9TitleText.textContent = String.fromCharCode(0x5e74, 0x5ea6, 0x4f5c, 0x54c1, 0x5956);
+        updateGrid9EmptyClass();
+        saveGrid9Text(grid9TitleText, GRID9_TITLE_TEXT_STORAGE_KEY);
+      }
       grid9CellEditors.forEach((cell, index) => {
         const tagInput = cell.querySelector(".grid9-tag-input");
         if (!tagInput) return;
